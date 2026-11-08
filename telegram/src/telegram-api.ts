@@ -1,5 +1,6 @@
 import type {
   TelegramApiResponse,
+  TelegramMessage,
   TelegramUpdate,
 } from "./types.js";
 
@@ -22,18 +23,24 @@ export class TelegramApi {
     return result ?? [];
   }
 
-  async sendMessage(chatId: string, text: string): Promise<void> {
-    await this.call("sendMessage", { chat_id: chatId, text });
+  async sendMessage(
+    chatId: string,
+    text: string,
+  ): Promise<TelegramMessage | undefined> {
+    return this.call<TelegramMessage>("sendMessage", { chat_id: chatId, text });
   }
 
   async sendTyping(chatId: string, signal?: AbortSignal): Promise<void> {
     await this.call("sendChatAction", { chat_id: chatId, action: "typing" }, signal);
   }
 
+  /** Downloads a file; `label` names it in errors and `mediaTypeFor` picks the media type from the served one. */
   async downloadFile(
     fileId: string,
     maxBytes: number,
-  ): Promise<{ bytes: Uint8Array; mediaType: string }> {
+    label = "image",
+    mediaTypeFor: (contentType: string | undefined) => string = imageMediaType,
+  ): Promise<{ bytes: Uint8Array<ArrayBuffer>; mediaType: string; filePath: string }> {
     const file = await this.call<{ file_path?: string; file_size?: number }>(
       "getFile",
       { file_id: fileId },
@@ -43,7 +50,7 @@ export class TelegramApi {
       throw new Error("Telegram getFile did not return a file path");
     }
     if (file.file_size !== undefined && file.file_size > maxBytes) {
-      throw new Error(`Telegram image exceeds the ${maxBytes}-byte limit`);
+      throw new Error(`Telegram ${label} exceeds the ${maxBytes}-byte limit`);
     }
 
     const response = await this.fetch(
@@ -57,12 +64,12 @@ export class TelegramApi {
 
     const declaredSize = Number(response.headers.get("content-length"));
     if (Number.isFinite(declaredSize) && declaredSize > maxBytes) {
-      throw new Error(`Telegram image exceeds the ${maxBytes}-byte limit`);
+      throw new Error(`Telegram ${label} exceeds the ${maxBytes}-byte limit`);
     }
 
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.byteLength > maxBytes) {
-      throw new Error(`Telegram image exceeds the ${maxBytes}-byte limit`);
+      throw new Error(`Telegram ${label} exceeds the ${maxBytes}-byte limit`);
     }
 
     const contentType = response.headers
@@ -70,12 +77,7 @@ export class TelegramApi {
       ?.split(";")[0]
       ?.trim();
 
-    return {
-      bytes,
-      mediaType: contentType?.startsWith("image/")
-        ? contentType
-        : "image/jpeg",
-    };
+    return { bytes, mediaType: mediaTypeFor(contentType), filePath: file.file_path };
   }
 
   private async call<T>(
@@ -104,4 +106,8 @@ export class TelegramApi {
       }`,
     );
   }
+}
+
+function imageMediaType(contentType: string | undefined): string {
+  return contentType?.startsWith("image/") ? contentType : "image/jpeg";
 }
