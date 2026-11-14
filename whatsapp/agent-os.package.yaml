@@ -1,8 +1,8 @@
 schemaVersion: 1
 id: whatsapp
 name: WhatsApp
-version: 0.1.1
-description: Talk to your agent on WhatsApp from your own number, let others reach a restricted guest agent, and send WhatsApp messages
+version: 0.1.2
+description: Talk to your agent on WhatsApp from your own number (text, photos, replies and transcribed voice notes), let others reach a restricted guest agent, and send WhatsApp messages
 interfaces:
   - id: whatsapp.input
     kind: input
@@ -65,6 +65,47 @@ interfaces:
         required: false
         default: .agent-os/whatsapp
         description: Folder that keeps the linked-device session (treat it like a password)
+      - key: maxImageBytes
+        env: WHATSAPP_MAX_IMAGE_BYTES
+        type: number
+        required: false
+        default: 10485760
+        description: Largest photo, sticker or image document downloaded for the agent, in bytes
+      - key: openaiApiKey
+        env: OPENAI_API_KEY
+        type: secret
+        required: false
+        description: OpenAI API key used to transcribe voice notes, audio files and videos; without it they are refused with a clear reply. Set it as an environment variable or secret, never in this file.
+      - key: transcriptionModel
+        env: WHATSAPP_TRANSCRIPTION_MODEL
+        type: string
+        required: false
+        default: gpt-4o-mini-transcribe
+        description: OpenAI transcription model, for example gpt-4o-mini-transcribe, gpt-4o-transcribe or whisper-1
+      - key: transcriptionLanguage
+        env: WHATSAPP_TRANSCRIPTION_LANGUAGE
+        type: string
+        required: false
+        default: it
+        description: Spoken language as an ISO-639-1 code, or auto to let the model detect it
+      - key: maxAudioBytes
+        env: WHATSAPP_MAX_AUDIO_BYTES
+        type: number
+        required: false
+        default: 26214400
+        description: Largest voice note, audio or video sent to transcription, in bytes; OpenAI accepts at most 25 MB
+      - key: maxAudioSeconds
+        env: WHATSAPP_MAX_AUDIO_SECONDS
+        type: number
+        required: false
+        default: 600
+        description: Longest voice note, audio or video that is transcribed, in seconds
+      - key: transcriptionTimeoutSeconds
+        env: WHATSAPP_TRANSCRIPTION_TIMEOUT_SECONDS
+        type: number
+        required: false
+        default: 60
+        description: Timeout for one transcription request
     startup:
       when: ifConfigured
     web:
@@ -132,6 +173,47 @@ interfaces:
         required: false
         default: .agent-os/whatsapp
         description: Folder that keeps the linked-device session (treat it like a password)
+      - key: maxImageBytes
+        env: WHATSAPP_MAX_IMAGE_BYTES
+        type: number
+        required: false
+        default: 10485760
+        description: Largest photo, sticker or image document downloaded for the agent, in bytes
+      - key: openaiApiKey
+        env: OPENAI_API_KEY
+        type: secret
+        required: false
+        description: OpenAI API key used to transcribe voice notes, audio files and videos; without it they are refused with a clear reply. Set it as an environment variable or secret, never in this file.
+      - key: transcriptionModel
+        env: WHATSAPP_TRANSCRIPTION_MODEL
+        type: string
+        required: false
+        default: gpt-4o-mini-transcribe
+        description: OpenAI transcription model, for example gpt-4o-mini-transcribe, gpt-4o-transcribe or whisper-1
+      - key: transcriptionLanguage
+        env: WHATSAPP_TRANSCRIPTION_LANGUAGE
+        type: string
+        required: false
+        default: it
+        description: Spoken language as an ISO-639-1 code, or auto to let the model detect it
+      - key: maxAudioBytes
+        env: WHATSAPP_MAX_AUDIO_BYTES
+        type: number
+        required: false
+        default: 26214400
+        description: Largest voice note, audio or video sent to transcription, in bytes; OpenAI accepts at most 25 MB
+      - key: maxAudioSeconds
+        env: WHATSAPP_MAX_AUDIO_SECONDS
+        type: number
+        required: false
+        default: 600
+        description: Longest voice note, audio or video that is transcribed, in seconds
+      - key: transcriptionTimeoutSeconds
+        env: WHATSAPP_TRANSCRIPTION_TIMEOUT_SECONDS
+        type: number
+        required: false
+        default: 60
+        description: Timeout for one transcription request
     startup:
       when: ifConfigured
     web:
@@ -199,6 +281,47 @@ interfaces:
         required: false
         default: .agent-os/whatsapp
         description: Folder that keeps the linked-device session (treat it like a password)
+      - key: maxImageBytes
+        env: WHATSAPP_MAX_IMAGE_BYTES
+        type: number
+        required: false
+        default: 10485760
+        description: Largest photo, sticker or image document downloaded for the agent, in bytes
+      - key: openaiApiKey
+        env: OPENAI_API_KEY
+        type: secret
+        required: false
+        description: OpenAI API key used to transcribe voice notes, audio files and videos; without it they are refused with a clear reply. Set it as an environment variable or secret, never in this file.
+      - key: transcriptionModel
+        env: WHATSAPP_TRANSCRIPTION_MODEL
+        type: string
+        required: false
+        default: gpt-4o-mini-transcribe
+        description: OpenAI transcription model, for example gpt-4o-mini-transcribe, gpt-4o-transcribe or whisper-1
+      - key: transcriptionLanguage
+        env: WHATSAPP_TRANSCRIPTION_LANGUAGE
+        type: string
+        required: false
+        default: it
+        description: Spoken language as an ISO-639-1 code, or auto to let the model detect it
+      - key: maxAudioBytes
+        env: WHATSAPP_MAX_AUDIO_BYTES
+        type: number
+        required: false
+        default: 26214400
+        description: Largest voice note, audio or video sent to transcription, in bytes; OpenAI accepts at most 25 MB
+      - key: maxAudioSeconds
+        env: WHATSAPP_MAX_AUDIO_SECONDS
+        type: number
+        required: false
+        default: 600
+        description: Longest voice note, audio or video that is transcribed, in seconds
+      - key: transcriptionTimeoutSeconds
+        env: WHATSAPP_TRANSCRIPTION_TIMEOUT_SECONDS
+        type: number
+        required: false
+        default: 60
+        description: Timeout for one transcription request
     startup:
       when: ifConfigured
     web:

@@ -1,6 +1,6 @@
 {
   "name": "@plaios/whatsapp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "keywords": [
     "plaios",
     "capability",
@@ -41,6 +41,12 @@
             "secret": false,
             "optional": true,
             "fallback": "off"
+          },
+          {
+            "env": "OPENAI_API_KEY",
+            "question": "OpenAI API key to transcribe WhatsApp voice notes (leave empty to skip)",
+            "secret": true,
+            "optional": true
           }
         ],
         "icon": "\u2706"
