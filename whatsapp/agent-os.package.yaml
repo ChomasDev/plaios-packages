@@ -1,0 +1,207 @@
+schemaVersion: 1
+id: whatsapp
+name: WhatsApp
+version: 0.1.1
+description: Talk to your agent on WhatsApp from your own number, let others reach a restricted guest agent, and send WhatsApp messages
+interfaces:
+  - id: whatsapp.input
+    kind: input
+    name: WhatsappAdapter
+    entry: .
+    export: .
+    className: WhatsappAdapter
+    description: Receives WhatsApp messages on a linked number; your number gets the agent, others a closed guest turn
+    channel: whatsapp
+    surfaces: [network]
+    permissions: [network.inbound, network.outbound]
+    required: []
+    config:
+      - key: ownerNumber
+        env: WHATSAPP_OWNER_NUMBER
+        type: string
+        required: true
+        description: Your own WhatsApp number with country code (e.g. +393331234567). Only this number gets the full agent.
+      - key: ownerUserId
+        env: AGENT_OS_USER_ID
+        type: string
+        required: false
+        description: Your PLAIOS user id, so WhatsApp shares your long-term memory with the other channels
+      - key: guests
+        env: WHATSAPP_GUESTS
+        type: string
+        required: false
+        default: "off"
+        description: "Who else gets an answer: off (nobody), allowlist (guestNumbers and people you messaged) or everyone. Guests never see your memory, tools or home."
+      - key: guestNumbers
+        env: WHATSAPP_GUEST_NUMBERS
+        type: string
+        required: false
+        description: Comma-separated numbers allowed in allowlist mode
+      - key: guestInstructions
+        env: WHATSAPP_GUEST_INSTRUCTIONS
+        type: string
+        required: false
+        description: What the agent is and may talk about with guests (who it speaks for, what to answer, what to collect). Built-in guardrails always apply on top.
+      - key: guestCapabilities
+        env: WHATSAPP_GUEST_CAPABILITIES
+        type: string
+        required: false
+        description: Comma-separated capability ids guests may use (e.g. web.search). Empty means none.
+      - key: guestMessagesPerHour
+        env: WHATSAPP_GUEST_MESSAGES_PER_HOUR
+        type: number
+        required: false
+        default: 20
+        description: Messages per hour after which a number is ignored
+      - key: notifyOwner
+        env: WHATSAPP_NOTIFY_OWNER
+        type: boolean
+        required: false
+        default: true
+        description: Forward to your chat every message someone else sends to the WhatsApp number
+      - key: authDirectory
+        env: WHATSAPP_AUTH_DIRECTORY
+        type: string
+        required: false
+        default: .agent-os/whatsapp
+        description: Folder that keeps the linked-device session (treat it like a password)
+    startup:
+      when: ifConfigured
+    web:
+      entry: ./web/input
+      export: default
+      styles: ./web/styles.css
+  - id: whatsapp.output
+    kind: output
+    name: WhatsappAdapter
+    entry: .
+    export: .
+    className: WhatsappAdapter
+    description: Replies in the WhatsApp chat that wrote, or in your own chat
+    channel: whatsapp
+    surfaces: [network]
+    permissions: [network.outbound]
+    required: [input]
+    config:
+      - key: ownerNumber
+        env: WHATSAPP_OWNER_NUMBER
+        type: string
+        required: true
+        description: Your own WhatsApp number with country code (e.g. +393331234567). Only this number gets the full agent.
+      - key: ownerUserId
+        env: AGENT_OS_USER_ID
+        type: string
+        required: false
+        description: Your PLAIOS user id, so WhatsApp shares your long-term memory with the other channels
+      - key: guests
+        env: WHATSAPP_GUESTS
+        type: string
+        required: false
+        default: "off"
+        description: "Who else gets an answer: off (nobody), allowlist (guestNumbers and people you messaged) or everyone. Guests never see your memory, tools or home."
+      - key: guestNumbers
+        env: WHATSAPP_GUEST_NUMBERS
+        type: string
+        required: false
+        description: Comma-separated numbers allowed in allowlist mode
+      - key: guestInstructions
+        env: WHATSAPP_GUEST_INSTRUCTIONS
+        type: string
+        required: false
+        description: What the agent is and may talk about with guests (who it speaks for, what to answer, what to collect). Built-in guardrails always apply on top.
+      - key: guestCapabilities
+        env: WHATSAPP_GUEST_CAPABILITIES
+        type: string
+        required: false
+        description: Comma-separated capability ids guests may use (e.g. web.search). Empty means none.
+      - key: guestMessagesPerHour
+        env: WHATSAPP_GUEST_MESSAGES_PER_HOUR
+        type: number
+        required: false
+        default: 20
+        description: Messages per hour after which a number is ignored
+      - key: notifyOwner
+        env: WHATSAPP_NOTIFY_OWNER
+        type: boolean
+        required: false
+        default: true
+        description: Forward to your chat every message someone else sends to the WhatsApp number
+      - key: authDirectory
+        env: WHATSAPP_AUTH_DIRECTORY
+        type: string
+        required: false
+        default: .agent-os/whatsapp
+        description: Folder that keeps the linked-device session (treat it like a password)
+    startup:
+      when: ifConfigured
+    web:
+      entry: ./web/output
+      export: default
+      styles: ./web/styles.css
+  - id: whatsapp.action
+    kind: action
+    name: WhatsappAdapter
+    entry: .
+    export: .
+    className: WhatsappAdapter
+    description: "send_whatsapp_message — writes to any number on your request"
+    channel: whatsapp
+    surfaces: [network]
+    permissions: [network.outbound]
+    required: []
+    config:
+      - key: ownerNumber
+        env: WHATSAPP_OWNER_NUMBER
+        type: string
+        required: true
+        description: Your own WhatsApp number with country code (e.g. +393331234567). Only this number gets the full agent.
+      - key: ownerUserId
+        env: AGENT_OS_USER_ID
+        type: string
+        required: false
+        description: Your PLAIOS user id, so WhatsApp shares your long-term memory with the other channels
+      - key: guests
+        env: WHATSAPP_GUESTS
+        type: string
+        required: false
+        default: "off"
+        description: "Who else gets an answer: off (nobody), allowlist (guestNumbers and people you messaged) or everyone. Guests never see your memory, tools or home."
+      - key: guestNumbers
+        env: WHATSAPP_GUEST_NUMBERS
+        type: string
+        required: false
+        description: Comma-separated numbers allowed in allowlist mode
+      - key: guestInstructions
+        env: WHATSAPP_GUEST_INSTRUCTIONS
+        type: string
+        required: false
+        description: What the agent is and may talk about with guests (who it speaks for, what to answer, what to collect). Built-in guardrails always apply on top.
+      - key: guestCapabilities
+        env: WHATSAPP_GUEST_CAPABILITIES
+        type: string
+        required: false
+        description: Comma-separated capability ids guests may use (e.g. web.search). Empty means none.
+      - key: guestMessagesPerHour
+        env: WHATSAPP_GUEST_MESSAGES_PER_HOUR
+        type: number
+        required: false
+        default: 20
+        description: Messages per hour after which a number is ignored
+      - key: notifyOwner
+        env: WHATSAPP_NOTIFY_OWNER
+        type: boolean
+        required: false
+        default: true
+        description: Forward to your chat every message someone else sends to the WhatsApp number
+      - key: authDirectory
+        env: WHATSAPP_AUTH_DIRECTORY
+        type: string
+        required: false
+        default: .agent-os/whatsapp
+        description: Folder that keeps the linked-device session (treat it like a password)
+    startup:
+      when: ifConfigured
+    web:
+      entry: ./web/action
+      export: default
+      styles: ./web/styles.css

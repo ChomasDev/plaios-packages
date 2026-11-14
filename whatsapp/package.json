@@ -1,0 +1,97 @@
+{
+  "name": "@plaios/whatsapp",
+  "version": "0.1.1",
+  "keywords": [
+    "plaios",
+    "capability",
+    "whatsapp",
+    "input",
+    "output",
+    "action"
+  ],
+  "plaios": {
+    "setup": [
+      {
+        "step": "channel",
+        "label": "WhatsApp",
+        "hint": "Chat with your agent on WhatsApp from a dedicated number linked by QR; others get a restricted guest agent",
+        "components": [
+          {
+            "interface": "whatsapp.input",
+            "instanceId": "input:whatsapp"
+          },
+          {
+            "interface": "whatsapp.output",
+            "instanceId": "output:whatsapp"
+          },
+          {
+            "interface": "whatsapp.action",
+            "instanceId": "action:whatsapp"
+          }
+        ],
+        "secrets": [
+          {
+            "env": "WHATSAPP_OWNER_NUMBER",
+            "question": "Your own WhatsApp number, with country code (only this number gets the full agent)",
+            "secret": false
+          },
+          {
+            "env": "WHATSAPP_GUESTS",
+            "question": "Answer other people as a restricted guest agent? off, allowlist or everyone",
+            "secret": false,
+            "optional": true,
+            "fallback": "off"
+          }
+        ],
+        "icon": "\u2706"
+      }
+    ]
+  },
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "files": [
+    "dist",
+    "web",
+    "agent-os.package.yaml"
+  ],
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./web/*": {
+      "types": "./dist/web/*/index.d.ts",
+      "import": "./dist/web/*/index.js"
+    },
+    "./web/styles.css": "./web/styles.css"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "pnpm build && node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "@plaios/core": "workspace:*",
+    "@plaios/microfrontend": "workspace:*",
+    "@whiskeysockets/baileys": "7.0.0-rc14",
+    "qrcode": "1.5.4"
+  },
+  "peerDependencies": {
+    "react": ">=19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "@types/qrcode": "1.5.5",
+    "@types/react": "^19.0.0",
+    "react": "19.2.4",
+    "typescript": "7.0.2"
+  },
+  "description": "WhatsApp input, output and send action for PLAIOS, with a restricted guest agent for other numbers",
+  "publishConfig": {
+    "access": "public"
+  }
+}
