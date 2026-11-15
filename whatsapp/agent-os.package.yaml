@@ -1,0 +1,330 @@
+schemaVersion: 1
+id: whatsapp
+name: WhatsApp
+version: 0.1.2
+description: Talk to your agent on WhatsApp from your own number (text, photos, replies and transcribed voice notes), let others reach a restricted guest agent, and send WhatsApp messages
+interfaces:
+  - id: whatsapp.input
+    kind: input
+    name: WhatsappAdapter
+    entry: .
+    export: .
+    className: WhatsappAdapter
+    description: Receives WhatsApp messages on a linked number; your number gets the agent, others a closed guest turn
+    channel: whatsapp
+    surfaces: [network]
+    permissions: [network.inbound, network.outbound]
+    required: []
+    config:
+      - key: ownerNumber
+        env: WHATSAPP_OWNER_NUMBER
+        type: string
+        required: true
+        description: Your own WhatsApp number with country code (e.g. +393331234567). Only this number gets the full agent.
+      - key: ownerUserId
+        env: AGENT_OS_USER_ID
+        type: string
+        required: false
+        description: Your PLAIOS user id, so WhatsApp shares your long-term memory with the other channels
+      - key: guests
+        env: WHATSAPP_GUESTS
+        type: string
+        required: false
+        default: "off"
+        description: "Who else gets an answer: off (nobody), allowlist (guestNumbers and people you messaged) or everyone. Guests never see your memory, tools or home."
+      - key: guestNumbers
+        env: WHATSAPP_GUEST_NUMBERS
+        type: string
+        required: false
+        description: Comma-separated numbers allowed in allowlist mode
+      - key: guestInstructions
+        env: WHATSAPP_GUEST_INSTRUCTIONS
+        type: string
+        required: false
+        description: What the agent is and may talk about with guests (who it speaks for, what to answer, what to collect). Built-in guardrails always apply on top.
+      - key: guestCapabilities
+        env: WHATSAPP_GUEST_CAPABILITIES
+        type: string
+        required: false
+        description: Comma-separated capability ids guests may use (e.g. web.search). Empty means none.
+      - key: guestMessagesPerHour
+        env: WHATSAPP_GUEST_MESSAGES_PER_HOUR
+        type: number
+        required: false
+        default: 20
+        description: Messages per hour after which a number is ignored
+      - key: notifyOwner
+        env: WHATSAPP_NOTIFY_OWNER
+        type: boolean
+        required: false
+        default: true
+        description: Forward to your chat every message someone else sends to the WhatsApp number
+      - key: authDirectory
+        env: WHATSAPP_AUTH_DIRECTORY
+        type: string
+        required: false
+        default: .agent-os/whatsapp
+        description: Folder that keeps the linked-device session (treat it like a password)
+      - key: maxImageBytes
+        env: WHATSAPP_MAX_IMAGE_BYTES
+        type: number
+        required: false
+        default: 10485760
+        description: Largest photo, sticker or image document downloaded for the agent, in bytes
+      - key: openaiApiKey
+        env: OPENAI_API_KEY
+        type: secret
+        required: false
+        description: OpenAI API key used to transcribe voice notes, audio files and videos; without it they are refused with a clear reply. Set it as an environment variable or secret, never in this file.
+      - key: transcriptionModel
+        env: WHATSAPP_TRANSCRIPTION_MODEL
+        type: string
+        required: false
+        default: gpt-4o-mini-transcribe
+        description: OpenAI transcription model, for example gpt-4o-mini-transcribe, gpt-4o-transcribe or whisper-1
+      - key: transcriptionLanguage
+        env: WHATSAPP_TRANSCRIPTION_LANGUAGE
+        type: string
+        required: false
+        default: it
+        description: Spoken language as an ISO-639-1 code, or auto to let the model detect it
+      - key: maxAudioBytes
+        env: WHATSAPP_MAX_AUDIO_BYTES
+        type: number
+        required: false
+        default: 26214400
+        description: Largest voice note, audio or video sent to transcription, in bytes; OpenAI accepts at most 25 MB
+      - key: maxAudioSeconds
+        env: WHATSAPP_MAX_AUDIO_SECONDS
+        type: number
+        required: false
+        default: 600
+        description: Longest voice note, audio or video that is transcribed, in seconds
+      - key: transcriptionTimeoutSeconds
+        env: WHATSAPP_TRANSCRIPTION_TIMEOUT_SECONDS
+        type: number
+        required: false
+        default: 60
+        description: Timeout for one transcription request
+    startup:
+      when: ifConfigured
+    web:
+      entry: ./web/input
+      export: default
+      styles: ./web/styles.css
+  - id: whatsapp.output
+    kind: output
+    name: WhatsappAdapter
+    entry: .
+    export: .
+    className: WhatsappAdapter
+    description: Replies in the WhatsApp chat that wrote, or in your own chat
+    channel: whatsapp
+    surfaces: [network]
+    permissions: [network.outbound]
+    required: [input]
+    config:
+      - key: ownerNumber
+        env: WHATSAPP_OWNER_NUMBER
+        type: string
+        required: true
+        description: Your own WhatsApp number with country code (e.g. +393331234567). Only this number gets the full agent.
+      - key: ownerUserId
+        env: AGENT_OS_USER_ID
+        type: string
+        required: false
+        description: Your PLAIOS user id, so WhatsApp shares your long-term memory with the other channels
+      - key: guests
+        env: WHATSAPP_GUESTS
+        type: string
+        required: false
+        default: "off"
+        description: "Who else gets an answer: off (nobody), allowlist (guestNumbers and people you messaged) or everyone. Guests never see your memory, tools or home."
+      - key: guestNumbers
+        env: WHATSAPP_GUEST_NUMBERS
+        type: string
+        required: false
+        description: Comma-separated numbers allowed in allowlist mode
+      - key: guestInstructions
+        env: WHATSAPP_GUEST_INSTRUCTIONS
+        type: string
+        required: false
+        description: What the agent is and may talk about with guests (who it speaks for, what to answer, what to collect). Built-in guardrails always apply on top.
+      - key: guestCapabilities
+        env: WHATSAPP_GUEST_CAPABILITIES
+        type: string
+        required: false
+        description: Comma-separated capability ids guests may use (e.g. web.search). Empty means none.
+      - key: guestMessagesPerHour
+        env: WHATSAPP_GUEST_MESSAGES_PER_HOUR
+        type: number
+        required: false
+        default: 20
+        description: Messages per hour after which a number is ignored
+      - key: notifyOwner
+        env: WHATSAPP_NOTIFY_OWNER
+        type: boolean
+        required: false
+        default: true
+        description: Forward to your chat every message someone else sends to the WhatsApp number
+      - key: authDirectory
+        env: WHATSAPP_AUTH_DIRECTORY
+        type: string
+        required: false
+        default: .agent-os/whatsapp
+        description: Folder that keeps the linked-device session (treat it like a password)
+      - key: maxImageBytes
+        env: WHATSAPP_MAX_IMAGE_BYTES
+        type: number
+        required: false
+        default: 10485760
+        description: Largest photo, sticker or image document downloaded for the agent, in bytes
+      - key: openaiApiKey
+        env: OPENAI_API_KEY
+        type: secret
+        required: false
+        description: OpenAI API key used to transcribe voice notes, audio files and videos; without it they are refused with a clear reply. Set it as an environment variable or secret, never in this file.
+      - key: transcriptionModel
+        env: WHATSAPP_TRANSCRIPTION_MODEL
+        type: string
+        required: false
+        default: gpt-4o-mini-transcribe
+        description: OpenAI transcription model, for example gpt-4o-mini-transcribe, gpt-4o-transcribe or whisper-1
+      - key: transcriptionLanguage
+        env: WHATSAPP_TRANSCRIPTION_LANGUAGE
+        type: string
+        required: false
+        default: it
+        description: Spoken language as an ISO-639-1 code, or auto to let the model detect it
+      - key: maxAudioBytes
+        env: WHATSAPP_MAX_AUDIO_BYTES
+        type: number
+        required: false
+        default: 26214400
+        description: Largest voice note, audio or video sent to transcription, in bytes; OpenAI accepts at most 25 MB
+      - key: maxAudioSeconds
+        env: WHATSAPP_MAX_AUDIO_SECONDS
+        type: number
+        required: false
+        default: 600
+        description: Longest voice note, audio or video that is transcribed, in seconds
+      - key: transcriptionTimeoutSeconds
+        env: WHATSAPP_TRANSCRIPTION_TIMEOUT_SECONDS
+        type: number
+        required: false
+        default: 60
+        description: Timeout for one transcription request
+    startup:
+      when: ifConfigured
+    web:
+      entry: ./web/output
+      export: default
+      styles: ./web/styles.css
+  - id: whatsapp.action
+    kind: action
+    name: WhatsappAdapter
+    entry: .
+    export: .
+    className: WhatsappAdapter
+    description: "send_whatsapp_message — writes to any number on your request"
+    channel: whatsapp
+    surfaces: [network]
+    permissions: [network.outbound]
+    required: []
+    config:
+      - key: ownerNumber
+        env: WHATSAPP_OWNER_NUMBER
+        type: string
+        required: true
+        description: Your own WhatsApp number with country code (e.g. +393331234567). Only this number gets the full agent.
+      - key: ownerUserId
+        env: AGENT_OS_USER_ID
+        type: string
+        required: false
+        description: Your PLAIOS user id, so WhatsApp shares your long-term memory with the other channels
+      - key: guests
+        env: WHATSAPP_GUESTS
+        type: string
+        required: false
+        default: "off"
+        description: "Who else gets an answer: off (nobody), allowlist (guestNumbers and people you messaged) or everyone. Guests never see your memory, tools or home."
+      - key: guestNumbers
+        env: WHATSAPP_GUEST_NUMBERS
+        type: string
+        required: false
+        description: Comma-separated numbers allowed in allowlist mode
+      - key: guestInstructions
+        env: WHATSAPP_GUEST_INSTRUCTIONS
+        type: string
+        required: false
+        description: What the agent is and may talk about with guests (who it speaks for, what to answer, what to collect). Built-in guardrails always apply on top.
+      - key: guestCapabilities
+        env: WHATSAPP_GUEST_CAPABILITIES
+        type: string
+        required: false
+        description: Comma-separated capability ids guests may use (e.g. web.search). Empty means none.
+      - key: guestMessagesPerHour
+        env: WHATSAPP_GUEST_MESSAGES_PER_HOUR
+        type: number
+        required: false
+        default: 20
+        description: Messages per hour after which a number is ignored
+      - key: notifyOwner
+        env: WHATSAPP_NOTIFY_OWNER
+        type: boolean
+        required: false
+        default: true
+        description: Forward to your chat every message someone else sends to the WhatsApp number
+      - key: authDirectory
+        env: WHATSAPP_AUTH_DIRECTORY
+        type: string
+        required: false
+        default: .agent-os/whatsapp
+        description: Folder that keeps the linked-device session (treat it like a password)
+      - key: maxImageBytes
+        env: WHATSAPP_MAX_IMAGE_BYTES
+        type: number
+        required: false
+        default: 10485760
+        description: Largest photo, sticker or image document downloaded for the agent, in bytes
+      - key: openaiApiKey
+        env: OPENAI_API_KEY
+        type: secret
+        required: false
+        description: OpenAI API key used to transcribe voice notes, audio files and videos; without it they are refused with a clear reply. Set it as an environment variable or secret, never in this file.
+      - key: transcriptionModel
+        env: WHATSAPP_TRANSCRIPTION_MODEL
+        type: string
+        required: false
+        default: gpt-4o-mini-transcribe
+        description: OpenAI transcription model, for example gpt-4o-mini-transcribe, gpt-4o-transcribe or whisper-1
+      - key: transcriptionLanguage
+        env: WHATSAPP_TRANSCRIPTION_LANGUAGE
+        type: string
+        required: false
+        default: it
+        description: Spoken language as an ISO-639-1 code, or auto to let the model detect it
+      - key: maxAudioBytes
+        env: WHATSAPP_MAX_AUDIO_BYTES
+        type: number
+        required: false
+        default: 26214400
+        description: Largest voice note, audio or video sent to transcription, in bytes; OpenAI accepts at most 25 MB
+      - key: maxAudioSeconds
+        env: WHATSAPP_MAX_AUDIO_SECONDS
+        type: number
+        required: false
+        default: 600
+        description: Longest voice note, audio or video that is transcribed, in seconds
+      - key: transcriptionTimeoutSeconds
+        env: WHATSAPP_TRANSCRIPTION_TIMEOUT_SECONDS
+        type: number
+        required: false
+        default: 60
+        description: Timeout for one transcription request
+    startup:
+      when: ifConfigured
+    web:
+      entry: ./web/action
+      export: default
+      styles: ./web/styles.css
