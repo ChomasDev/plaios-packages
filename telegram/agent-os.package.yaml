@@ -1,8 +1,8 @@
 schemaVersion: 1
 id: telegram
 name: Telegram
-version: 0.1.3
-description: Receive Telegram messages and deliver correlated agent responses
+version: 0.1.4
+description: Receive Telegram messages (text, photos, replies and transcribed voice notes) and deliver correlated agent responses
 interfaces:
   - id: telegram.input
     kind: input
@@ -38,6 +38,41 @@ interfaces:
         required: false
         default: 10485760
         description: Maximum Telegram image download size in bytes
+      - key: openaiApiKey
+        env: OPENAI_API_KEY
+        type: secret
+        required: false
+        description: OpenAI API key used to transcribe voice notes, audio files and video messages; without it they are refused with a clear reply
+      - key: transcriptionModel
+        env: TELEGRAM_TRANSCRIPTION_MODEL
+        type: string
+        required: false
+        default: gpt-4o-mini-transcribe
+        description: OpenAI transcription model, for example gpt-4o-mini-transcribe, gpt-4o-transcribe or whisper-1
+      - key: transcriptionLanguage
+        env: TELEGRAM_TRANSCRIPTION_LANGUAGE
+        type: string
+        required: false
+        default: it
+        description: Spoken language as an ISO-639-1 code, or auto to let the model detect it
+      - key: maxAudioBytes
+        env: TELEGRAM_MAX_AUDIO_BYTES
+        type: number
+        required: false
+        default: 20971520
+        description: Maximum audio download size in bytes; the Bot API caps downloads at 20 MB
+      - key: maxAudioSeconds
+        env: TELEGRAM_MAX_AUDIO_SECONDS
+        type: number
+        required: false
+        default: 600
+        description: Longest voice note or audio file that is transcribed, in seconds
+      - key: transcriptionTimeoutSeconds
+        env: TELEGRAM_TRANSCRIPTION_TIMEOUT_SECONDS
+        type: number
+        required: false
+        default: 60
+        description: Timeout for one transcription request
       - key: userIdMap
         env: TELEGRAM_USER_ID_MAP
         type: string
@@ -83,6 +118,41 @@ interfaces:
         required: false
         default: 10485760
         description: Maximum Telegram image download size in bytes
+      - key: openaiApiKey
+        env: OPENAI_API_KEY
+        type: secret
+        required: false
+        description: OpenAI API key used to transcribe voice notes, audio files and video messages; without it they are refused with a clear reply
+      - key: transcriptionModel
+        env: TELEGRAM_TRANSCRIPTION_MODEL
+        type: string
+        required: false
+        default: gpt-4o-mini-transcribe
+        description: OpenAI transcription model, for example gpt-4o-mini-transcribe, gpt-4o-transcribe or whisper-1
+      - key: transcriptionLanguage
+        env: TELEGRAM_TRANSCRIPTION_LANGUAGE
+        type: string
+        required: false
+        default: it
+        description: Spoken language as an ISO-639-1 code, or auto to let the model detect it
+      - key: maxAudioBytes
+        env: TELEGRAM_MAX_AUDIO_BYTES
+        type: number
+        required: false
+        default: 20971520
+        description: Maximum audio download size in bytes; the Bot API caps downloads at 20 MB
+      - key: maxAudioSeconds
+        env: TELEGRAM_MAX_AUDIO_SECONDS
+        type: number
+        required: false
+        default: 600
+        description: Longest voice note or audio file that is transcribed, in seconds
+      - key: transcriptionTimeoutSeconds
+        env: TELEGRAM_TRANSCRIPTION_TIMEOUT_SECONDS
+        type: number
+        required: false
+        default: 60
+        description: Timeout for one transcription request
     startup:
       when: ifConfigured
     web:
