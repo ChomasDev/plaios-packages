@@ -291,3 +291,52 @@ const memoryManifest: CapabilityManifest = {
   description: "Search memory",
   inputSchema: { type: "object" },
 };
+
+test("a guest turn loads only the host's capabilities and uses the guest instructions", async () => {
+  const requested: string[] = [];
+  let instructions = "";
+  let modelCalled = false;
+  const model = {
+    provider: "test",
+    model: "test",
+    settings: {},
+    async processWithFunctions() {
+      throw new Error("a guest with no capabilities runs without tools");
+    },
+    async processInput(_input: AIInput, options: { instructions?: string }) {
+      modelCalled = true;
+      instructions = options.instructions ?? "";
+      return { type: "text" as const, text: "ciao" };
+    },
+    async functionCall() {
+      throw new Error("not used");
+    },
+  } as unknown as AIProvider;
+  const loop = new DefaultAgentLoop({
+    model,
+    capabilityDiscovery: {
+      async register() {},
+      async get(id) { requested.push(id); return undefined; },
+      async discover() { return []; },
+    },
+  });
+
+  const result = await loop.run(
+    {
+      id: "guest-1",
+      channel: "whatsapp",
+      sessionId: "whatsapp-guest",
+      text: "cosa sai fare?",
+      createdAt: new Date(),
+      guest: { instructions: "Rispondi per il locale Go2Match." },
+    },
+    { capabilityIds: [], stream: false, bypassModel: true },
+  );
+
+  assert.deepEqual(result, { type: "text", text: "ciao" });
+  assert.equal(modelCalled, true);
+  assert.deepEqual(requested, []);
+  assert.doesNotMatch(instructions, /You are PLAIOS/);
+  assert.match(instructions, /not the owner/);
+  assert.match(instructions, /Rispondi per il locale Go2Match\./);
+});
