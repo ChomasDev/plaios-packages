@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type {
   Capability, CapabilityExecutionContext, CapabilityResult, Database, DatabaseRecord,
-  DatabaseStructure, EventBus, InputInterface, InputListener, MainContext, MainContributor, MainSummary,
+  DatabaseStructure, EventBus, HomeContext, HomeContributor, HomeItem, InputInterface, InputListener, MainContext, MainContributor, MainSummary,
 } from "@plaios/core/domain";
 import { compareRuns, fetchRuns, GitHubError, target } from "./github.js";
 import {
   docs, manifest, maxMinutes, maxWatches, minMinutes, validFields,
   type Change, type GuardianInput, type GuardianOutput, type RepositoryWatch,
 } from "./manifest.js";
-import { reviewDraft } from "./review.js";
+import { italianReview, reviewDraft, runUrl } from "./review.js";
 
 export type { Change, GuardianInput, GuardianOutput, RepositoryWatch, WorkflowRun } from "./manifest.js";
 
@@ -34,6 +34,7 @@ interface State extends DatabaseRecord {
 
 const minute = 60_000;
 const alertCooldown = 15 * minute;
+const newsAge = 3 * 24 * 60 * minute;
 const structure: DatabaseStructure = {
   tables: {
     guardian: {
@@ -99,7 +100,7 @@ function runDetail(watch: RepositoryWatch, failed: number, it: boolean) {
   return `${failed} failing ${failed === 1 ? "workflow" : "workflows"}`;
 }
 
-export class GitHubGuardian implements InputInterface, Capability<GuardianInput, GuardianOutput>, MainContributor {
+export class GitHubGuardian implements InputInterface, Capability<GuardianInput, GuardianOutput>, MainContributor, HomeContributor {
   readonly channel = "github-guardian";
   readonly manifest = manifest;
   private readonly database: Database;
@@ -437,6 +438,30 @@ export class GitHubGuardian implements InputInterface, Capability<GuardianInput,
       ],
       items: items.sort((a, b) => a.status.localeCompare(b.status)).slice(0, 5),
     };
+  }
+
+  async homeItems({ userId, signal }: HomeContext): Promise<HomeItem[]> {
+    if (!this.ownerId || userId !== this.ownerId || signal?.aborted) return [];
+
+    const { watches } = await this.read();
+
+    return watches.flatMap((watch) => watch.changes
+      .filter(({ at }) => Date.now() - at < newsAge)
+      // Several changes of one workflow are one piece of news: the latest.
+      .filter((change, index, all) => all.findIndex(({ run }) => run.workflowId === change.run.workflowId) === index)
+      .map(({ at, kind, run }) => {
+        const failed = kind === "failure";
+
+        return {
+          id: `${run.id}-${run.attempt}-${kind}`,
+          kind: "news" as const,
+          title: failed ? `${run.name} non riuscito su ${watch.repository}` : `${run.name} di nuovo a posto su ${watch.repository}`,
+          detail: run.branch,
+          at: new Date(at).toISOString(),
+          url: runUrl(watch.repository, run.id),
+          ...(failed ? { prompt: italianReview(watch.repository, run.id) } : {}),
+        };
+      }));
   }
 
   private async snapshot() {

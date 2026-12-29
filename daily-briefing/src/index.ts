@@ -86,13 +86,13 @@ export class DailyBriefingAdapter implements
 
   async mainSummary({ userId, signal, locale }: MainContext): Promise<MainSummary> {
     signal?.throwIfAborted();
-    const title = "Daily Briefing";
+    const it = locale === "it";
+    const title = it ? "Riepilogo giornaliero" : "Daily Briefing";
 
     if (!this.store || userId !== this.owner) return { title, status: "idle" };
 
     // Main can call us while building another directory. Only read our local snapshot here.
     const { latest, settings, lastCheck } = await this.store.read();
-    const it = locale === "it";
     const highlights = latest?.highlights ?? [];
     const attention = highlights.filter((entry) => entry.status === "attention").length;
     const failed = this.scheduleError || lastCheck?.result === "failed" || lastCheck?.result === "pending";
@@ -188,7 +188,7 @@ export class DailyBriefingAdapter implements
 
   private async entries(signal?: AbortSignal) {
     try {
-      const entries = await this.options.main.summaries({ userId: this.owner!, signal });
+      const entries = await this.options.main.summaries({ userId: this.owner!, signal, locale: "it" });
       signal?.throwIfAborted();
 
       return sourcesFor(entries);

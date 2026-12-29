@@ -1,7 +1,19 @@
 "use client";
 
-import { Button, Input, MicrofrontendFrame, Textarea, type MicrofrontendProps } from "@plaios/microfrontend";
-import { useEffect, useId, useState, type FormEvent } from "react";
+import {
+  Button,
+  CardTitle,
+  Empty,
+  Input,
+  MicrofrontendFrame,
+  Notice,
+  Segmented,
+  Select,
+  Textarea,
+  cn,
+  type MicrofrontendProps,
+} from "@plaios/microfrontend";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { compare, seriesKey } from "../../src/comparison.js";
 import {
   engagementFields,
@@ -83,8 +95,36 @@ function onForm(save: Save, build: (values: Record<string, string>) => CreatorSt
   };
 }
 
+const dateFormat = new Intl.DateTimeFormat("it-IT", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 function when(value: string) {
-  return new Date(value).toLocaleString("it-IT", { dateStyle: "medium", timeStyle: "short" });
+  return dateFormat.format(new Date(value));
+}
+
+const views = [
+  { value: "draft", label: "Bozza" },
+  { value: "production", label: "Produzione" },
+  { value: "results", label: "Risultati" },
+] as const;
+
+type View = typeof views[number]["value"];
+
+const fieldStyle = "grid min-w-0 content-start gap-1.5 text-sm font-medium";
+const noteStyle = "max-w-[65ch] text-sm leading-6 text-muted-foreground";
+const linkStyle = "font-medium text-primary underline-offset-4 hover:underline";
+
+function Fold({ title, open, children }: { title: string; open?: boolean; children: ReactNode }) {
+  return (
+    <details open={open}>
+      <summary className="w-fit rounded-md text-sm leading-6 font-medium">{title}</summary>
+      <div className="space-y-3 pt-3 pb-2">{children}</div>
+    </details>
+  );
 }
 
 export default function StudioPage({ component, data }: MicrofrontendProps<StudioDashboard>) {
@@ -92,6 +132,7 @@ export default function StudioPage({ component, data }: MicrofrontendProps<Studi
   const [filter, setFilter] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
   const [creating, setCreating] = useState(false);
+  const [view, setView] = useState<View>("draft");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const actions = data?.actions;
@@ -102,6 +143,7 @@ export default function StudioPage({ component, data }: MicrofrontendProps<Studi
   const series = new Map(all.map(({ series }) => [seriesKey(series), series]));
   const episodes = all.filter((item) => !filter || seriesKey(item.series) === filter);
   const selected = episodes.find(({ id }) => id === selectedId) ?? episodes[0];
+  const showDetail = creating || !all.length || Boolean(selectedId);
 
   async function save(input?: CreatorStudioInput) {
     if (!actions || busy) return false;
@@ -136,99 +178,164 @@ export default function StudioPage({ component, data }: MicrofrontendProps<Studi
     }
   }
 
+  function open(id?: string) {
+    setSelectedId(id);
+    setCreating(false);
+    setError("");
+  }
+
   return (
     <MicrofrontendFrame
       component={component}
       title="Creator Studio"
-      description="Crea una serie, segui la produzione e confronta le aperture degli episodi in base ai risultati che registri."
+      description="Scrivi gli episodi, seguine la produzione e scopri quali aperture funzionano."
+      actions={all.length > 0 && (
+        <>
+          <Button variant="ghost" disabled={!actions || Boolean(busy)} onClick={() => void save()}>
+            {busy === "refresh" ? "Aggiornamento…" : "Aggiorna"}
+          </Button>
+          <Button
+            variant="outline"
+            disabled={!actions || Boolean(busy)}
+            onClick={() => { setCreating(true); setError(""); }}
+          >
+            Nuovo episodio
+          </Button>
+        </>
+      )}
     >
-      {!snapshot && <p role="status">Caricamento degli episodi…</p>}
-      {snapshot && !snapshot.ownerConfigured && <p>Imposta AGENT_OS_USER_ID per aprire il tuo spazio privato.</p>}
+      {!snapshot && <Notice role="status">Caricamento degli episodi…</Notice>}
+      {snapshot && !snapshot.ownerConfigured && (
+        <Empty title="Manca il proprietario">Imposta AGENT_OS_USER_ID per aprire il tuo spazio privato.</Empty>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
       {snapshot?.ownerConfigured && (
-        <fieldset className="creator-workspace" disabled={!actions || Boolean(busy)} aria-busy={Boolean(busy)}>
-          <div className="creator-toolbar">
-            <label>Serie
-              <select value={filter} onChange={(event) => {
-                setFilter(event.target.value);
-                setCreating(false);
-                setError("");
-              }}>
-                <option value="">Tutte le serie</option>
-                {[...series].map(([key, title]) => <option key={key} value={key}>{title}</option>)}
-              </select>
-            </label>
-            <Button onClick={() => { setCreating(true); setError(""); }}>Nuovo episodio</Button>
-            <Button variant="outline" onClick={() => void save()}>Aggiorna</Button>
-            <span role="status">{busy === "research" ? "Ricerca delle fonti…" : busy ? "Operazione in corso…" : ""}</span>
-          </div>
-          {error && <p role="alert">{error}</p>}
-          <div className="creator-layout">
-            <aside>
-              <h2>Episodi ({episodes.length})</h2>
-              <nav aria-label="Episodi">
-                {episodes.map((episode) => (
-                  <button
-                    key={episode.id}
-                    aria-current={!creating && selected?.id === episode.id}
-                    onClick={() => { setSelectedId(episode.id); setCreating(false); setError(""); }}
-                  >
-                    <span>{episode.series}</span>
-                    <strong>{episode.title}</strong>
-                    <span data-stage={episode.status}>{stageLabels[episode.status]}</span>
-                  </button>
-                ))}
-              </nav>
-              {!all.length && <p>Crea un episodio per iniziare una nuova serie.</p>}
-              {snapshot.tools.length > 0 && (
-                <details>
-                  <summary>Strumenti disponibili</summary>
-                  <ul>{snapshot.tools.map((id) => <li key={id}><code>{id}</code></li>)}</ul>
-                  <p>Qui puoi avviare solo la ricerca su TikTok. Per gli altri strumenti usa la chat.</p>
-                </details>
-              )}
-            </aside>
-
-            {creating || !all.length ? (
-              <section className="creator-section">
-                <h2>Aggiungi un episodio</h2>
-                <form onSubmit={onForm(save, ({ series, title, research }) => ({ action: "create", series, title, research }))}>
-                  <label>Nome della serie
-                    <Input name="series" required maxLength={120} list={listId} defaultValue={series.get(filter)} placeholder="go2match" />
-                  </label>
-                  <datalist id={listId}>
-                    {[...series].map(([key, name]) => <option key={key} value={name} />)}
-                  </datalist>
-                  <label>Titolo dell’episodio<Input name="title" required maxLength={160} /></label>
-                  <label>Ricerca iniziale (facoltativa)<Textarea name="research" maxLength={12000} /></label>
-                  <div className="creator-actions">
-                    <Button type="submit">Crea episodio</Button>
-                    {all.length > 0 && <Button variant="ghost" onClick={() => setCreating(false)}>Annulla</Button>}
-                  </div>
-                </form>
-              </section>
-            ) : selected ? (
-              <div className="creator-detail" key={selected.id}>
-                <Draft episode={selected} save={save} canResearch={snapshot.tools.includes("tiktok.series")} />
-                <Production episode={selected} save={save} />
-                <Assets episode={selected} save={save} />
-                <Results episode={selected} save={save} />
-                <SeriesResults episodes={all.filter((item) => seriesKey(item.series) === seriesKey(selected.series))} />
+        <fieldset
+          className="creator-workspace min-w-0 space-y-10 [overflow-wrap:anywhere]"
+          disabled={!actions || Boolean(busy)}
+          aria-busy={Boolean(busy)}
+        >
+          {/* Narrow windows show the list or one episode. Wide ones show both. */}
+          <div className={cn("grid items-start gap-x-16 gap-y-8", all.length > 0 && "md:grid-cols-[minmax(13rem,17rem)_minmax(0,1fr)]")}>
+            {all.length > 0 && (
+              <div className={cn("min-w-0 space-y-3", showDetail && "max-md:hidden")}>
+                <CardTitle>Episodi</CardTitle>
+                {series.size > 1 && (
+                  <Select aria-label="Serie" value={filter} onChange={(event) => {
+                    setFilter(event.target.value);
+                    open();
+                  }}>
+                    <option value="">Tutte le serie</option>
+                    {[...series].map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+                  </Select>
+                )}
+                <nav aria-label="Episodi" className="divide-y md:max-h-[65vh] md:overflow-y-auto">
+                  {episodes.map((episode) => (
+                    <button
+                      key={episode.id}
+                      type="button"
+                      className="block w-full py-3 text-left text-[15px] leading-6 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring md:text-muted-foreground md:aria-[current=true]:text-foreground"
+                      aria-current={!creating && selected?.id === episode.id}
+                      onClick={() => open(episode.id)}
+                    >
+                      <strong className="block font-semibold">{episode.title}</strong>
+                      <span className="block text-sm text-muted-foreground">{episode.series} · {stageLabels[episode.status]}</span>
+                    </button>
+                  ))}
+                </nav>
               </div>
-            ) : null}
+            )}
+
+            <div className={cn("min-w-0", !showDetail && "max-md:hidden")}>
+              {all.length > 0 && (
+                <Button variant="ghost" size="sm" className="mb-4 -ml-3 md:hidden" onClick={() => open()}>
+                  ‹ Tutti gli episodi
+                </Button>
+              )}
+              {creating || !all.length ? (
+                <section className="max-w-xl">
+                  <CardTitle className="mb-5">{all.length ? "Nuovo episodio" : "Crea il primo episodio"}</CardTitle>
+                  <form className="space-y-5" onSubmit={onForm(save, ({ series, title, research }) => ({ action: "create", series, title, research }))}>
+                    <label className={fieldStyle}>Serie
+                      <Input name="series" required maxLength={120} list={listId} defaultValue={series.get(filter)} placeholder="go2match" />
+                    </label>
+                    <datalist id={listId}>
+                      {[...series].map(([key, name]) => <option key={key} value={name} />)}
+                    </datalist>
+                    <label className={fieldStyle}>Titolo dell’episodio<Input name="title" required maxLength={160} /></label>
+                    <label className={fieldStyle}>Ricerca iniziale (facoltativa)<Textarea name="research" maxLength={12000} /></label>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="submit">{busy === "create" ? "Creazione…" : "Crea episodio"}</Button>
+                      {all.length > 0 && <Button variant="ghost" onClick={() => setCreating(false)}>Annulla</Button>}
+                    </div>
+                  </form>
+                </section>
+              ) : selected ? (
+                <div key={selected.id} className="space-y-6">
+                  <div className="space-y-4">
+                    <div>
+                      <h2 className="text-xl leading-7 font-semibold tracking-[-0.02em]">{selected.title}</h2>
+                      <p className="text-sm leading-6 text-muted-foreground">{selected.series} · {stageLabels[selected.status]}</p>
+                    </div>
+                    <Segmented label="Sezione dell’episodio" value={view} options={views} onChange={(next) => setView(next)} />
+                  </div>
+                  {/* Hidden, not unmounted, so unsaved text survives a change of section. */}
+                  <div hidden={view !== "draft"}>
+                    <Draft
+                      episode={selected}
+                      save={save}
+                      busy={busy}
+                      canResearch={snapshot.tools.includes("tiktok.series")}
+                    />
+                  </div>
+                  <div hidden={view !== "production"} className="space-y-10">
+                    <Production episode={selected} save={save} />
+                    <Assets episode={selected} save={save} />
+                  </div>
+                  <div hidden={view !== "results"} className="space-y-10">
+                    <SeriesResults episodes={all.filter((item) => seriesKey(item.series) === seriesKey(selected.series))} />
+                    <Results episode={selected} save={save} />
+                  </div>
+                </div>
+              ) : null}
+            </div>
           </div>
+          {snapshot.tools.length > 0 && (
+            <Fold title="Strumenti disponibili in chat">
+              <ul className="text-sm leading-6">{snapshot.tools.map((id) => <li key={id}><code className="font-mono text-[13px]">{id}</code></li>)}</ul>
+            </Fold>
+          )}
         </fieldset>
       )}
     </MicrofrontendFrame>
   );
 }
 
-function Draft({ episode, save, canResearch }: EditorProps & { canResearch: boolean }) {
+function Draft({ episode, save, busy, canResearch }: EditorProps & { busy: string; canResearch: boolean }) {
   const episodeId = episode.id;
 
   return (
-    <section className="creator-section">
-      <h2>{episode.title}</h2>
-      <form onSubmit={onForm(save, ({ title, research, script, hooks }) => ({
+    <div className="space-y-10">
+      {episode.hooks.length > 0 && (
+        <fieldset className="min-w-0">
+          <legend className="text-[17px] leading-6 font-semibold tracking-[-0.015em]">Scegli l’apertura</legend>
+          <div className="mt-1 divide-y">
+            {episode.hooks.map((hook) => (
+              <label key={hook} className="flex cursor-pointer items-start gap-3 py-3 text-[15px] leading-6 has-checked:font-medium">
+                <input
+                  type="radio"
+                  className="mt-1 size-4 shrink-0 accent-primary"
+                  name={episodeId}
+                  checked={episode.selectedHook === hook}
+                  onChange={() => void save({ action: "select_hook", episodeId, hook })}
+                />
+                {hook}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      <form className="space-y-5" onSubmit={onForm(save, ({ title, research, script, hooks }) => ({
         action: "edit",
         episodeId,
         title,
@@ -236,89 +343,73 @@ function Draft({ episode, save, canResearch }: EditorProps & { canResearch: bool
         episodeScript: script,
         hooks: hooks.split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
       }))}>
-        <label>Titolo dell’episodio<Input name="title" required defaultValue={episode.title} maxLength={160} /></label>
-        <label>Note di ricerca e fonti<Textarea name="research" defaultValue={episode.research} maxLength={12000} /></label>
+        <label className={fieldStyle}>Titolo dell’episodio<Input name="title" required defaultValue={episode.title} maxLength={160} /></label>
+        <label className={fieldStyle}>Copione<Textarea name="script" rows={10} defaultValue={episode.script} maxLength={30000} placeholder="Scena, azione e voce narrante" /></label>
+        <label className={fieldStyle}>Aperture alternative, una per riga<Textarea name="hooks" defaultValue={episode.hooks.join("\n")} placeholder="Scrivi fino a 12 aperture" /></label>
+        <label className={fieldStyle}>Note di ricerca e fonti<Textarea name="research" defaultValue={episode.research} maxLength={12000} /></label>
         {seriesKey(episode.series) === "go2match" && canResearch && (
-          <details>
-            <summary>Cerca riferimenti su TikTok</summary>
-            <p>La ricerca usa le impostazioni dello strumento installato e può comportare costi. La bozza resta privata.</p>
+          <Fold title="Cerca riferimenti su TikTok">
+            <p className={noteStyle}>La ricerca usa le impostazioni dello strumento installato e può comportare costi. La bozza resta privata.</p>
             <Button size="sm" variant="outline" onClick={() => void save({ action: "research", episodeId })}>
-              Avvia ricerca a pagamento su TikTok
+              {busy === "research" ? "Ricerca delle fonti…" : "Avvia ricerca a pagamento su TikTok"}
             </Button>
-          </details>
+          </Fold>
         )}
         {episode.briefs.map((brief, index) => (
-          <details key={brief.at + index}>
-            <summary>Riferimenti TikTok del {when(brief.at)}</summary>
-            <p>{brief.beat}</p>
-            <ul>
+          <Fold key={brief.at + index} title={`Riferimenti TikTok del ${when(brief.at)}`}>
+            <p className="max-w-[65ch] text-[15px] leading-6">{brief.beat}</p>
+            <ul className="text-sm leading-7">
               {brief.references.map(({ url, views }, position) => (
                 <li key={url + position}>
-                  <a href={url} target="_blank" rel="noopener noreferrer">Fonte {position + 1}</a>
-                  {views != null && ` · ${views.toLocaleString("it-IT")} visualizzazioni del video originale`}
+                  <a className={linkStyle} href={url} target="_blank" rel="noopener noreferrer">Fonte {position + 1}</a>
+                  {views != null && `, ${views.toLocaleString("it-IT")} visualizzazioni del video originale`}
                 </li>
               ))}
             </ul>
-          </details>
+          </Fold>
         ))}
-        <label>Copione<Textarea name="script" rows={8} defaultValue={episode.script} maxLength={30000} placeholder="Scena, azione e voce narrante" /></label>
-        <label>Aperture alternative (una per riga)<Textarea name="hooks" defaultValue={episode.hooks.join("\n")} placeholder="Scrivi fino a 12 aperture" /></label>
-        <Button type="submit">Salva bozza</Button>
+        <Button type="submit">{busy === "edit" ? "Salvataggio…" : "Salva bozza"}</Button>
       </form>
-      {episode.hooks.length > 0 && (
-        <fieldset className="creator-hooks">
-          <legend>Scegli l’apertura</legend>
-          {episode.hooks.map((hook) => (
-            <label key={hook}>
-              <input
-                type="radio"
-                name={episodeId}
-                checked={episode.selectedHook === hook}
-                onChange={() => void save({ action: "select_hook", episodeId, hook })}
-              />
-              {hook}
-            </label>
-          ))}
-        </fieldset>
-      )}
-    </section>
+    </div>
   );
 }
 
 function Production({ episode, save }: EditorProps) {
   const episodeId = episode.id;
 
+  if (episode.publication) {
+    const { hook, recordedAt, url } = episode.publication;
+
+    return (
+      <section className="space-y-1">
+        <CardTitle>Pubblicato</CardTitle>
+        <p className="text-[15px] leading-6">
+          <a className={linkStyle} href={url} target="_blank" rel="noopener noreferrer">Apri il post</a>
+          <span className="text-muted-foreground">, registrato il {when(recordedAt)}</span>
+        </p>
+        {hook && <p className={noteStyle}>Apertura usata: {hook}</p>}
+      </section>
+    );
+  }
+
   return (
-    <section className="creator-section">
-      <h3>Produzione</h3>
-      {episode.publication ? (
-        <div>
-          <p>Pubblicazione registrata il {when(episode.publication.recordedAt)} · <a href={episode.publication.url} target="_blank" rel="noopener noreferrer">Apri post</a></p>
-          {episode.publication.hook && <p>Apertura usata · {episode.publication.hook}</p>}
-        </div>
-      ) : (
-        <>
-          <div className="creator-stages" role="group" aria-label="Fase di produzione">
-            {stages.map((status) => (
-              <button
-                key={status}
-                aria-pressed={episode.status === status}
-                onClick={() => void save({ action: "set_status", episodeId, status })}
-              >
-                {stageLabels[status]}
-              </button>
-            ))}
-          </div>
-          <details>
-            <summary>Registra un post già pubblicato</summary>
-            <form onSubmit={onForm(save, ({ reference }) => ({ action: "record_publication", episodeId, reference }))}>
-              <label>URL del post pubblicato<Input required type="url" name="reference" placeholder="https://" maxLength={2048} /></label>
-              <p>Si salva solo il link. Nessun contenuto viene pubblicato o scaricato.</p>
-              <Button type="submit" variant="outline">Registra pubblicazione</Button>
-            </form>
-          </details>
-        </>
-      )}
+    <section className="space-y-4">
+      <CardTitle>A che punto sei</CardTitle>
+      <Segmented
+        label="Fase di produzione"
+        value={episode.status}
+        options={stages.map((value) => ({ value, label: stageLabels[value] }))}
+        onChange={(status) => status !== "published" && void save({ action: "set_status", episodeId, status })}
+      />
+      <Fold title="Registra un post già pubblicato">
+        <form className="max-w-xl space-y-4" onSubmit={onForm(save, ({ reference }) => ({ action: "record_publication", episodeId, reference }))}>
+          <label className={fieldStyle}>Link al post
+            <Input required type="url" name="reference" placeholder="https://" maxLength={2048} />
+            <span className="leading-6 font-normal text-muted-foreground">Si salva solo il link. Da qui non parte nessuna pubblicazione.</span>
+          </label>
+          <Button type="submit" variant="outline">Registra pubblicazione</Button>
+        </form>
+      </Fold>
     </section>
   );
 }
@@ -327,80 +418,95 @@ function Assets({ episode, save }: EditorProps) {
   const episodeId = episode.id;
 
   return (
-    <section className="creator-section">
-      <h3>Materiali e consegne</h3>
-      <p>Salva i riferimenti ai file e annota le consegne. I file restano dove sono.</p>
-      {episode.assets.map((asset) => (
-        <article className="creator-asset" key={asset.id}>
-          <strong>{asset.kind === "image" ? "Immagine" : "Video"}</strong> <code>{asset.reference}</code>
-          {asset.deliveries.map(({ at, note }, index) => <p key={at + index}>{when(at)} · {note}</p>)}
-          <details>
-            <summary>Registra una consegna</summary>
-            <form onSubmit={onForm(save, ({ delivery }) => ({
-              action: "record_delivery",
-              episodeId,
-              assetId: asset.id,
-              delivery,
-            }))}>
-              <label>Nota di consegna o ricevuta<Input required name="delivery" maxLength={1000} /></label>
-              <Button type="submit" size="sm" variant="outline">Salva nota di consegna</Button>
-            </form>
-          </details>
-        </article>
-      ))}
-      <form onSubmit={onForm(save, ({ kind, reference }) => ({
-        action: "add_asset",
-        episodeId,
-        assetKind: kind === "image" ? "image" : "video",
-        reference,
-      }))}>
-        <div className="creator-asset-input">
-          <label>Formato<select name="kind"><option value="image">Immagine</option><option value="video">Video</option></select></label>
-          <label>Nome del file, percorso o URL<Input required name="reference" maxLength={2048} /></label>
-        </div>
-        <Button type="submit" variant="outline">Aggiungi riferimento</Button>
-      </form>
+    <section className="space-y-3">
+      <CardTitle>Materiali e consegne</CardTitle>
+      {episode.assets.length > 0 && (
+        <ul className="divide-y">
+          {episode.assets.map((asset) => (
+            <li key={asset.id} className="space-y-1 py-4 first:pt-1">
+              <p className="text-[15px] leading-6">
+                {asset.kind === "image" ? "Immagine" : "Video"} <code className="font-mono text-[13px]">{asset.reference}</code>
+              </p>
+              {asset.deliveries.map(({ at, note }, index) => (
+                <p key={at + index} className={noteStyle}>{note}, {when(at)}</p>
+              ))}
+              <Fold title="Registra una consegna">
+                <form className="max-w-xl space-y-4" onSubmit={onForm(save, ({ delivery }) => ({
+                  action: "record_delivery",
+                  episodeId,
+                  assetId: asset.id,
+                  delivery,
+                }))}>
+                  <label className={fieldStyle}>Nota di consegna o ricevuta<Input required name="delivery" maxLength={1000} /></label>
+                  <Button type="submit" size="sm" variant="outline">Salva nota di consegna</Button>
+                </form>
+              </Fold>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Fold title="Aggiungi un materiale">
+        <form className="max-w-xl space-y-4" onSubmit={onForm(save, ({ kind, reference }) => ({
+          action: "add_asset",
+          episodeId,
+          assetKind: kind === "image" ? "image" : "video",
+          reference,
+        }))}>
+          <div className="grid gap-4 sm:grid-cols-[9rem_minmax(0,1fr)]">
+            <label className={fieldStyle}>Formato
+              <Select name="kind"><option value="image">Immagine</option><option value="video">Video</option></Select>
+            </label>
+            <label className={fieldStyle}>Nome del file, percorso o link<Input required name="reference" maxLength={2048} /></label>
+          </div>
+          <p className={noteStyle}>Si salva solo il riferimento. Il file resta dov’è.</p>
+          <Button type="submit" variant="outline">Aggiungi riferimento</Button>
+        </form>
+      </Fold>
     </section>
   );
 }
 
 function Results({ episode, save }: EditorProps) {
   return (
-    <section className="creator-section">
-      <h3>Risultati registrati</h3>
-      <p>Inserisci i dati che hai rilevato e lascia vuoti i valori sconosciuti. Non è collegato alcun servizio di analisi.</p>
-      <form onSubmit={onForm(save, ({ views, windowHours, ...counts }) => ({
-        action: "record_results",
-        episodeId: episode.id,
-        windowHours: windowHours ? Number(windowHours) : null,
-        metrics: {
-          views: Number(views),
-          ...Object.fromEntries(engagementFields.map((key) => [key, counts[key] ? Number(counts[key]) : null])),
-        },
-      }))}>
-        <div className="creator-counts">
-          <label>Ore dalla pubblicazione<Input type="number" min={1} name="windowHours" /></label>
-          <label>Visualizzazioni (obbligatorie)<Input type="number" min={0} required name="views" /></label>
-          {engagementFields.map((key) => (
-            <label key={key}>{metricLabels[key]}<Input type="number" name={key} min={0} /></label>
-          ))}
-        </div>
-        <Button type="submit">Registra risultati</Button>
-      </form>
+    <section className="space-y-3">
+      <Fold title="Registra i risultati di questo episodio" open={!episode.reports.length}>
+        <form className="space-y-5" onSubmit={onForm(save, ({ views, windowHours, ...counts }) => ({
+          action: "record_results",
+          episodeId: episode.id,
+          windowHours: windowHours ? Number(windowHours) : null,
+          metrics: {
+            views: Number(views),
+            ...Object.fromEntries(engagementFields.map((key) => [key, counts[key] ? Number(counts[key]) : null])),
+          },
+        }))}>
+          <p className={noteStyle}>Copia i numeri dal post. Lascia vuoti quelli che non conosci.</p>
+          <div className="grid grid-cols-2 items-end gap-4 lg:grid-cols-3">
+            <label className={fieldStyle}>Visualizzazioni<Input type="number" min={0} required name="views" /></label>
+            <label className={fieldStyle}>Ore dalla pubblicazione<Input type="number" min={1} name="windowHours" /></label>
+            {engagementFields.map((key) => (
+              <label key={key} className={fieldStyle}>{metricLabels[key]}<Input type="number" name={key} min={0} /></label>
+            ))}
+          </div>
+          <Button type="submit" variant="outline">Registra risultati</Button>
+        </form>
+      </Fold>
       {episode.reports.length > 0 && (
-        <details>
-          <summary>Cronologia delle rilevazioni ({episode.reports.length})</summary>
-          {episode.reports.map(({ recordedAt, metrics, windowHours, hook }, index) => (
-            <article key={recordedAt + index}>
-              <strong>{when(recordedAt)}</strong> {windowHours ? `dopo ${windowHours} h` : "· Intervallo sconosciuto"}
-              {hook && <p>{hook}</p>}
-              <p>{(["views", ...engagementFields] as const)
-                .filter((key) => metrics[key] != null)
-                .map((key) => metricLabels[key] + " " + metrics[key]?.toLocaleString("it-IT"))
-                .join(" · ")}</p>
-            </article>
-          ))}
-        </details>
+        <Fold title="Rilevazioni precedenti">
+          <ul className="divide-y">
+            {episode.reports.map(({ recordedAt, metrics, windowHours, hook }, index) => (
+              <li key={recordedAt + index} className="py-3 text-[15px] leading-6 first:pt-0">
+                <p>{(["views", ...engagementFields] as const)
+                  .filter((key) => metrics[key] != null)
+                  .map((key) => metricLabels[key] + " " + metrics[key]?.toLocaleString("it-IT"))
+                  .join(", ")}</p>
+                <p className={noteStyle}>
+                  {when(recordedAt)}, {windowHours ? `dopo ${windowHours} h` : "intervallo sconosciuto"}
+                  {hook && ` · ${hook}`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </Fold>
       )}
     </section>
   );
@@ -408,42 +514,56 @@ function Results({ episode, save }: EditorProps) {
 
 function SeriesResults({ episodes }: { episodes: Episode[] }) {
   const [hours, setHours] = useState("");
-  const windows = episodes.flatMap(({ reports }) => reports.flatMap((item) => item.windowHours ?? []));
+  const windows = new Set(episodes.flatMap(({ reports }) => reports.flatMap((item) => item.windowHours ?? [])));
   const comparison = compare(episodes, hours ? Number(hours) : null);
   const { entries, viewDifference } = comparison;
 
   return (
-    <section className="creator-section">
-      <h3>Confronto tra gli episodi</h3>
-      <label>Intervallo di rilevazione
-        <select value={hours} onChange={(event) => setHours(event.target.value)}>
-          <option value="">Ultima rilevazione per episodio</option>
-          {[...new Set(windows)].sort((a, b) => a - b).map((value) => <option key={value} value={value}>{value} {value === 1 ? "ora" : "ore"}</option>)}
-        </select>
-      </label>
+    <>
+      <section className="space-y-1">
+        <CardTitle>Prossima prova</CardTitle>
+        <p className="max-w-[65ch] text-[15px] leading-6">{nextTest(comparison)}</p>
+      </section>
       {entries.length > 0 && (
-        <div className="creator-comparison">
-          <table aria-label="Risultati della serie per episodio">
-            <thead><tr><th>Episodio e apertura</th><th>Ore</th><th>Visualizzazioni</th><th>Interazioni (%)</th></tr></thead>
-            <tbody>
-              {entries.map((item) => (
-                <tr key={item.episodeId}>
-                  <th scope="row">{item.title}{item.hook && <small>{item.hook}</small>}</th>
-                  <td data-label="Ore">{item.windowHours ?? "—"}</td>
-                  <td data-label="Visualizzazioni">{item.metrics.views.toLocaleString("it-IT")}</td>
-                  <td data-label="Interazioni">{item.engagementPercent == null ? "—" : item.engagementPercent.toLocaleString("it-IT") + "%"}</td>
-                </tr>
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            <CardTitle>Confronto tra gli episodi</CardTitle>
+            <Select
+              className="w-auto max-w-full"
+              aria-label="Intervallo di rilevazione"
+              value={hours}
+              onChange={(event) => setHours(event.target.value)}
+            >
+              <option value="">Ultima rilevazione</option>
+              {[...windows].sort((a, b) => a - b).map((value) => (
+                <option key={value} value={value}>Dopo {value} {value === 1 ? "ora" : "ore"}</option>
               ))}
-            </tbody>
-          </table>
-          <p>La percentuale di interazioni si calcola dividendo la somma di Mi piace, commenti, condivisioni e salvataggi per le visualizzazioni. Il trattino indica un dato mancante.</p>
-          {viewDifference != null && <p>Differenza tra i primi due episodi · {viewDifference.toLocaleString("it-IT")} {viewDifference === 1 ? "visualizzazione" : "visualizzazioni"}</p>}
-        </div>
+            </Select>
+          </div>
+          <ul className="divide-y" aria-label="Risultati della serie per episodio">
+            {entries.map((item) => (
+              <li key={item.episodeId} className="flex flex-wrap items-baseline justify-between gap-x-8 gap-y-1 py-3.5">
+                <div className="min-w-0 flex-1 basis-56">
+                  <p className="text-[15px] leading-6 font-medium">{item.title}</p>
+                  {item.hook && <p className="text-sm leading-6 text-muted-foreground">{item.hook}</p>}
+                </div>
+                <p className="text-sm leading-6 text-muted-foreground">
+                  <strong className="text-[15px] font-semibold text-foreground">{item.metrics.views.toLocaleString("it-IT")}</strong> visualizzazioni
+                  {item.windowHours && ` in ${item.windowHours} h`}
+                  {item.engagementPercent != null && `, ${item.engagementPercent.toLocaleString("it-IT")}% di interazioni`}
+                </p>
+              </li>
+            ))}
+          </ul>
+          {viewDifference != null && (
+            <p className={noteStyle}>
+              Tra i primi due episodi {viewDifference === 1 ? "c’è" : "ci sono"} {viewDifference.toLocaleString("it-IT")}{" "}
+              {viewDifference === 1 ? "visualizzazione" : "visualizzazioni"} di differenza.
+            </p>
+          )}
+          <p className={noteStyle}>Le interazioni sono Mi piace, commenti, condivisioni e salvataggi in rapporto alle visualizzazioni.</p>
+        </section>
       )}
-      <div className="creator-next">
-        <h3>Prossima prova</h3>
-        <p>{nextTest(comparison)}</p>
-      </div>
-    </section>
+    </>
   );
 }

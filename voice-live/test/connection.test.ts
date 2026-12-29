@@ -66,7 +66,7 @@ test("a saved voice selects GPT-Live and negotiates the complete offer without d
 
   const rtc = peer(false);
   let key = "";
-  const connecting = exchangeOffer(rtc.pc, bridge, "iphone", new AbortController().signal, (value) => {
+  const connecting = exchangeOffer(rtc.pc, bridge, { profile: "iphone" }, new AbortController().signal, (value) => {
     key = value;
   });
 
@@ -147,7 +147,7 @@ test("Realtime only sends an ephemeral secret to the browser's calls endpoint", 
     return new Response(answer);
   });
 
-  await exchangeOffer(rtc.pc, bridge, undefined, new AbortController().signal, () => {});
+  await exchangeOffer(rtc.pc, bridge, {}, new AbortController().signal, () => {});
   assert.deepEqual(rtc.remote(), { type: "answer", sdp: answer });
 });
 
@@ -167,7 +167,7 @@ test("the browser rejects a mismatched Live transport without attempting a Realt
   const network = t.mock.method(globalThis, "fetch", async () => assert.fail());
 
   await assert.rejects(
-    exchangeOffer(rtc.pc, mismatched, undefined, new AbortController().signal, () => assert.fail()),
+    exchangeOffer(rtc.pc, mismatched, {}, new AbortController().signal, () => assert.fail()),
     /Unexpected voice session transport/,
   );
   assert.equal(network.mock.callCount(), 0);
@@ -185,12 +185,12 @@ test("the browser rejects non-audio offers and answers before installing a remot
   const signal = new AbortController().signal;
   const network = t.mock.method(globalThis, "fetch", async () => new Response(answer + "m=video 1"));
   const rtc = peer();
-  await assert.rejects(exchangeOffer(rtc.pc, bridge, undefined, signal, () => {}), /Invalid WebRTC answer/);
+  await assert.rejects(exchangeOffer(rtc.pc, bridge, {}, signal, () => {}), /Invalid WebRTC answer/);
   assert.equal(rtc.remote(), undefined);
 
   const video = peer();
   Object.assign(video.pc.localDescription!, { sdp: offer + "m=video 1" });
-  await assert.rejects(exchangeOffer(video.pc, bridge, undefined, signal, () => assert.fail()), /offer unavailable/);
+  await assert.rejects(exchangeOffer(video.pc, bridge, {}, signal, () => assert.fail()), /offer unavailable/);
   assert.equal(network.mock.callCount(), 1);
 });
 
@@ -227,7 +227,7 @@ test("cancelling while gathering ICE or waiting for the host never leaves a usab
   const bridge = input.microfrontendData();
   const gathering = peer(false);
   const abort = new AbortController();
-  const offerPending = exchangeOffer(gathering.pc, bridge, undefined, abort.signal, () => assert.fail());
+  const offerPending = exchangeOffer(gathering.pc, bridge, {}, abort.signal, () => assert.fail());
   await new Promise((resolve) => setImmediate(resolve));
   abort.abort();
   await assert.rejects(offerPending, /aborted/);
@@ -247,7 +247,7 @@ test("cancelling while gathering ICE or waiting for the host never leaves a usab
       return session;
     },
   };
-  await exchangeOffer(rtc.pc, delayed, undefined, closing.signal, () => assert.fail());
+  await exchangeOffer(rtc.pc, delayed, {}, closing.signal, () => assert.fail());
   assert.equal(started, 1);
   assert.equal(rtc.remote(), undefined);
   await assert.rejects(bridge.remember(key, "user", "Too late", 1), /expired/);

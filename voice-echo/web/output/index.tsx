@@ -1,32 +1,24 @@
 "use client";
 
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  InstanceSummary,
-  MicrofrontendFrame,
-  type MicrofrontendProps,
-} from "@plaios/microfrontend";
+import { InstanceSummary, MicrofrontendFrame, Notice, type MicrofrontendProps } from "@plaios/microfrontend";
+
+import { EchoConnection, useVoiceEchoStatus, type VoiceEchoData } from "../voice-echo-page.js";
 
 /** Input and output share one instance, built from the input's settings. */
-export default function VoiceEchoOutputMicrofrontend({ component }: MicrofrontendProps) {
+export default function VoiceEchoOutputMicrofrontend({ component, data }: MicrofrontendProps<VoiceEchoData>) {
+  const status = useVoiceEchoStatus(data);
+
   return (
     <MicrofrontendFrame
       component={component}
-      title="Voice Echo"
-      description="Speaks PLAIOS messages on the Echo. Everyone in the room hears them."
+      title="Annunci su Voice Echo"
+      description="PLAIOS legge i messaggi ad alta voce sull’Echo. Li sente chiunque sia nella stanza."
     >
-      <Card>
-        <CardHeader>
-          <CardTitle>Settings</CardTitle>
-        </CardHeader>
-        <CardContent className="text-sm">
-          The Echo&apos;s address, voices and permissions are on the Voice Echo input page.
-        </CardContent>
-      </Card>
-      <InstanceSummary component={component} />
+      <div className="space-y-10">
+        <EchoConnection status={status} isRunning={Boolean(data)} />
+        <Notice>Indirizzo, voce e permessi si impostano nella pagina Voice Echo dell’ingresso.</Notice>
+        <InstanceSummary component={component} />
+      </div>
     </MicrofrontendFrame>
   );
 }

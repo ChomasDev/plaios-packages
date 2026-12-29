@@ -8,7 +8,7 @@ Choose **Personal CRM** in setup or add this entry under the host's components a
 
 ```yaml
 - package: "@plaios/personal-crm"
-  version: 0.1.0
+  version: 0.1.1
   interface: personal-crm.action
   instanceId: action:personal-crm
 ```

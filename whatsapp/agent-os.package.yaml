@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: whatsapp
 name: WhatsApp
-version: 0.2.1
+version: 0.2.2
 description: Talk to your agent on WhatsApp from your own number (text, photos, replies and transcribed voice notes), let others reach a restricted guest agent, and send WhatsApp messages
 interfaces:
   - id: whatsapp.input

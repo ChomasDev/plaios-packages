@@ -124,7 +124,7 @@ export class VoiceProvider {
     }
   }
 
-  prompt(personal: boolean, memories: string): string {
+  prompt(personal: boolean, memories: string, apps: readonly string[] = []): string {
     return [
       personal ? ASSISTANT : "You are a voice assistant without access to personal data or tools.",
       languageInstructions(this.language),
@@ -133,6 +133,7 @@ export class VoiceProvider {
       personal && SAFETY,
       personal && (this.live ? DELEGATION : REALTIME_INSTRUCTIONS),
       personal && this.live && "Delegate a clear command promptly. For quick actions, skip the preamble and give a single short confirmation after the result.",
+      personal && this.live && apps.length > 0 && `The user is looking at PLAIOS. Its apps open in a window on their screen: ${apps.join(", ")}. Delegate a request to see, open or close one.`,
       personal && this.instructions,
       personal && memories,
     ].filter(Boolean).join("\n\n");

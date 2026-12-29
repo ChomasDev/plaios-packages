@@ -1,14 +1,14 @@
 "use client";
 
 import {
-  Badge,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
+  Button,
   CardTitle,
+  ConfigurationEditor,
+  Empty,
   InstanceSummary,
   MicrofrontendFrame,
+  Notice,
+  Switch,
   type MicrofrontendProps,
 } from "@plaios/microfrontend";
 import { useEffect, useState } from "react";
@@ -41,105 +41,150 @@ interface PredictorData {
   };
 }
 
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const DAYS = ["domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato"];
 
-export default function PatternPredictorSurface({ component, data }: MicrofrontendProps<PredictorData>) {
+const dateFormat = new Intl.DateTimeFormat("it-IT", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+export default function PatternPredictorSurface({ component, data, onSaveConfig }: MicrofrontendProps<PredictorData>) {
   const [snapshot, setSnapshot] = useState(data);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
+  const actions = snapshot?.actions;
+  const predictions = snapshot?.predictions ?? [];
+
   useEffect(() => setSnapshot(data), [data]);
 
   async function run(label: string, operation: () => Promise<PredictorData>) {
     setBusy(label);
     setError(undefined);
+
     try {
       setSnapshot(await operation());
-    } catch (value) {
-      setError(value instanceof Error ? value.message : String(value));
+    } catch {
+      setError("Operazione non riuscita. Aggiorna la pagina e riprova.");
     } finally {
       setBusy(undefined);
     }
   }
 
-  const actions = snapshot?.actions;
-  const predictions = snapshot?.predictions ?? [];
   return (
     <MicrofrontendFrame
       component={component}
-      title="Pattern predictor"
-      description={`Learns requests you repeat at the same time of day and asks on ${snapshot?.outputChannel ?? "your channel"} a few minutes before.`}
+      title="Abitudini"
+      description={`Riconosce le richieste che ripeti alla stessa ora e te le propone qualche minuto prima${snapshot ? ` su ${snapshot.outputChannel}` : ""}.`}
+      actions={actions && (
+        <>
+          <Button variant="ghost" disabled={Boolean(busy)} onClick={() => void run("refresh", actions.refresh)}>
+            {busy === "refresh" ? "Aggiornamento…" : "Aggiorna"}
+          </Button>
+          <Button variant="outline" disabled={Boolean(busy)} onClick={() => void run("analyze", actions.analyze)}>
+            {busy === "analyze" ? "Ricerca…" : "Cerca abitudini ora"}
+          </Button>
+        </>
+      )}
     >
-      <div className="grid gap-5">
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <CardTitle>Learned habits</CardTitle>
-                <CardDescription>Analysed every night; a habit needs several different days at a similar time.</CardDescription>
-              </div>
-              <button
-                type="button"
-                className="border px-3 py-2 font-mono text-xs"
-                disabled={!actions || Boolean(busy)}
-                onClick={() => actions && void run("analyze", actions.analyze)}
-              >
-                {busy === "analyze" ? "ANALYSING…" : "ANALYSE NOW"}
-              </button>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {error ? <p className="mb-3 text-sm text-destructive">{error}</p> : null}
-            {predictions.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No habits found yet.</p>
-            ) : (
-              <ul className="divide-y">
-                {predictions.map((prediction) => (
-                  <li key={prediction.id} className="grid gap-2 py-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">{prediction.description}</p>
-                        <code className="text-xs text-muted-foreground">
-                          {prediction.key} · {clock(prediction.minuteOfDay)} · {days(prediction.weekdays)} · {prediction.occurrences} days
-                        </code>
-                      </div>
-                      <Badge variant={prediction.status === "active" ? "success" : "outline"}>{prediction.status}</Badge>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Last asked {prediction.lastAskedAt ? new Date(prediction.lastAskedAt).toLocaleString() : "never"}
-                      {prediction.ignoredCount ? ` · ${prediction.ignoredCount} unanswered` : ""}
-                    </p>
-                    {actions ? (
-                      <div className="flex gap-2 font-mono text-xs">
-                        {prediction.status === "active" ? (
-                          <>
-                            <button type="button" className="border px-2 py-1" disabled={Boolean(busy)} onClick={() => void run(prediction.id, () => actions.ask(prediction.id))}>ASK NOW</button>
-                            <button type="button" className="border px-2 py-1" disabled={Boolean(busy)} onClick={() => void run(prediction.id, () => actions.dismiss(prediction.id))}>DISMISS</button>
-                          </>
-                        ) : (
-                          <button type="button" className="border px-2 py-1" disabled={Boolean(busy)} onClick={() => void run(prediction.id, () => actions.resume(prediction.id))}>RESUME</button>
-                        )}
-                        <button type="button" className="border px-2 py-1 text-destructive" disabled={Boolean(busy)} onClick={() => window.confirm(`Remove ${prediction.key}?`) && void run(prediction.id, () => actions.remove(prediction.id))}>REMOVE</button>
-                      </div>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
+      <div className="max-w-4xl space-y-12 [overflow-wrap:anywhere]" aria-busy={Boolean(busy)}>
+        {error && <Notice tone="error">{error}</Notice>}
+        {snapshot && !snapshot.listening && (
+          <Notice tone="warning">Il modulo è fermo. Le proposte riprenderanno al riavvio.</Notice>
+        )}
+        {snapshot && (
+          <section>
+            <CardTitle>Le tue abitudini</CardTitle>
+            {!predictions.length && (
+              <Empty title="Ancora nessuna abitudine" className="pt-3">
+                Ogni notte PLAIOS rilegge le chat. Una richiesta compare qui quando la ripeti in giorni diversi alla stessa ora.
+              </Empty>
             )}
-          </CardContent>
-        </Card>
+            <ul className="divide-y">
+              {predictions.map((prediction) => (
+                <Habit key={prediction.id} prediction={prediction} actions={actions} busy={busy} run={run} />
+              ))}
+            </ul>
+          </section>
+        )}
+        <ConfigurationEditor component={component} onSaveConfig={onSaveConfig} />
         <InstanceSummary component={component} />
       </div>
     </MicrofrontendFrame>
   );
 }
 
-function clock(minute: number): string {
-  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+function Habit({ prediction, actions, busy, run }: {
+  prediction: Prediction;
+  actions: PredictorData["actions"];
+  busy?: string;
+  run(label: string, operation: () => Promise<PredictorData>): Promise<void>;
+}) {
+  const { id, description, status, occurrences, ignoredCount, lastAskedAt } = prediction;
+  const active = status === "active";
+  const details = [
+    status === "muted" && "In pausa dopo troppe proposte senza risposta",
+    status === "promoted" && "Già programmata",
+    occurrences > 0 && `Vista in ${occurrences} ${occurrences === 1 ? "giorno" : "giorni"}`,
+    lastAskedAt ? `Proposta il ${dateFormat.format(new Date(lastAskedAt))}` : "Mai proposta",
+    active && ignoredCount > 0 && `${ignoredCount} senza risposta`,
+  ].filter(Boolean);
+
+  return (
+    <li className="flex flex-wrap items-start justify-between gap-x-10 gap-y-3 py-5">
+      <div className="min-w-0 flex-1 basis-64">
+        <p className="text-[15px] leading-6 font-semibold">{description}</p>
+        <p className="text-[15px] leading-6">{schedule(prediction)}</p>
+        <p className="text-sm leading-6 text-muted-foreground">{details.join(" · ")}</p>
+      </div>
+      {actions && (
+        <div className="flex items-center gap-2">
+          {active && (
+            <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void run(id, () => actions.ask(id))}>
+              {busy === id ? "Attendi…" : "Proponi ora"}
+            </Button>
+          )}
+          <Button
+            className="max-sm:first:-ml-3"
+            size="sm"
+            variant="ghost"
+            disabled={Boolean(busy)}
+            onClick={() => {
+              if (window.confirm(`Eliminare «${description}»? PLAIOS potrà riproporla se continui a ripeterla.`)) {
+                void run(id, () => actions.remove(id));
+              }
+            }}
+          >
+            Elimina
+          </Button>
+          <Switch
+            className="ml-2"
+            aria-label={`Proponi «${description}»`}
+            checked={active}
+            disabled={Boolean(busy)}
+            onChange={(on) => void run(id, () => on ? actions.resume(id) : actions.dismiss(id))}
+          />
+        </div>
+      )}
+    </li>
+  );
+}
+
+function schedule({ minuteOfDay, timezone, weekdays }: Prediction): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const time = `${pad(Math.floor(minuteOfDay / 60))}:${pad(minuteOfDay % 60)}`;
+  const elsewhere = timezone !== Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  return `${days(weekdays)} alle ${time}${elsewhere ? ` (${timezone})` : ""}`;
 }
 
 function days(weekdays: readonly number[]): string {
-  if (weekdays.length === 7) return "every day";
-  if (weekdays.join() === "1,2,3,4,5") return "weekdays";
-  if (weekdays.join() === "0,6") return "weekends";
-  return weekdays.map((day) => DAYS[day]).join(", ");
+  if (weekdays.length === 7) return "Ogni giorno";
+
+  if (weekdays.join() === "1,2,3,4,5") return "Dal lunedì al venerdì";
+
+  if (weekdays.join() === "0,6") return "Sabato e domenica";
+
+  return "Ogni " + new Intl.ListFormat("it-IT").format(weekdays.map((day) => DAYS[day]!));
 }

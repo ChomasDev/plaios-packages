@@ -1,12 +1,27 @@
 "use client";
 
-import { Badge, Button, MicrofrontendFrame, type MicrofrontendProps } from "@plaios/microfrontend";
-import { useEffect, useState } from "react";
+import {
+  Button,
+  CardTitle,
+  Empty,
+  MicrofrontendFrame,
+  Notice,
+  cn,
+  type MicrofrontendProps,
+} from "@plaios/microfrontend";
+import { useEffect, useState, type ReactNode } from "react";
 import type { ApprovalDashboard, ApprovalSnapshot } from "../../src/index.js";
 import { preview } from "./preview.js";
 
-const dateTime = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeStyle: "medium" });
-const nextStep = "In chat, dopo l’approvazione ripeti il comando con gli stessi parametri prima della scadenza. Una missione può riprendere da sola.";
+const dateTime = new Intl.DateTimeFormat("it-IT", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const nextStep = "In chat ripeti il comando con gli stessi parametri prima della scadenza. Una missione può riprendere da sola.";
+/** How often the time left on a request is brought up to date. */
+const REFRESH_MS = 30_000;
 const statuses = {
   granted: "Approvata una volta",
   denied: "Rifiutata",
@@ -40,7 +55,7 @@ export default function ApprovalPage({ component, data }: MicrofrontendProps<App
 
     if (!Number.isFinite(next)) return;
 
-    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, next - Date.now()) + 1);
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(REFRESH_MS, Math.max(0, next - Date.now()) + 1));
 
     return () => clearTimeout(timer);
   }, [snapshot, now]);
@@ -70,58 +85,45 @@ export default function ApprovalPage({ component, data }: MicrofrontendProps<App
       component={component}
       title="Approvazioni"
       description={"Ogni approvazione vale una volta. " + nextStep}
+      actions={snapshot?.configured && (
+        <Button
+          variant="ghost"
+          disabled={busy || !actions}
+          onClick={() => actions && perform(actions.refresh, "Elenco aggiornato.")}
+        >
+          {busy ? "Attendi…" : "Aggiorna"}
+        </Button>
+      )}
     >
       {!snapshot ? (
-        <p role="status">Caricamento delle richieste…</p>
+        <Notice role="status">Caricamento delle richieste…</Notice>
       ) : !snapshot.configured ? (
-        <p role="alert">Imposta AGENT_OS_USER_ID sul server per esaminare le richieste. Le azioni protette restano bloccate.</p>
+        <Notice tone="error">
+          Imposta AGENT_OS_USER_ID sul server per esaminare le richieste. Le azioni protette restano bloccate.
+        </Notice>
       ) : (
-        <div className="approval-center max-w-5xl space-y-9" aria-busy={busy}>
+        <div className="max-w-5xl space-y-12 [overflow-wrap:anywhere]" aria-busy={busy}>
           <section aria-labelledby="approval-queue">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-              <h2 id="approval-queue" className="flex items-center gap-2 text-lg font-semibold">
-                Richieste in attesa
-                <Badge variant="secondary">{pending.length}</Badge>
-              </h2>
-              <Button
-                variant="outline"
-                disabled={busy || !actions}
-                onClick={() => actions && perform(actions.refresh, "Elenco aggiornato.")}
-              >
-                Aggiorna
-              </Button>
-            </div>
-            {error && <p className="mt-4 text-sm text-destructive" role="alert">{error}</p>}
-            {notice && <p className="mt-4 text-sm" role="status">{notice}</p>}
+            <CardTitle id="approval-queue">Richieste in attesa</CardTitle>
+            {error && <Notice tone="error" className="mt-3">{error}</Notice>}
+            {notice && <Notice className="mt-3" role="status">{notice}</Notice>}
             {!pending.length ? (
-              <p className="py-6 text-sm text-muted-foreground">Nessuna richiesta da approvare.</p>
+              <Empty title="Nessuna richiesta da approvare" className="pt-3">
+                Le azioni protette compariranno qui prima di partire.
+              </Empty>
             ) : (
               <>
-                <p className="mt-4 text-sm text-muted-foreground">
-                  Confronta l’ID con quello nella chat o nella missione. Se cambiano i parametri, cambia anche
-                  l’impronta. Rifiuta le richieste che non riconosci.
-                </p>
                 <ol className="divide-y">
                   {pending.map((item) => (
-                    <li key={item.id} className="flex flex-wrap items-center justify-between gap-4 py-5">
-                      <Request item={item}>
-                        Scade il <Timestamp at={item.expiresAt} />
+                    <li key={item.id} className="flex flex-wrap items-start justify-between gap-x-10 gap-y-4 py-6">
+                      <Request item={item} title={preview(item.description)}>
+                        Scade {timeLeft(item.expiresAt - now)} (<Timestamp at={item.expiresAt} />)
                       </Request>
                       <div
                         className="flex flex-wrap gap-2"
                         role="group"
                         aria-label={`Valuta la richiesta ${item.id}, impronta ${item.fingerprintPrefix}`}
                       >
-                        <Button
-                          variant="destructive"
-                          disabled={busy || !actions}
-                          onClick={() => actions && perform(
-                            () => actions.deny(item.id),
-                            "Richiesta rifiutata. I tentativi identici restano bloccati fino alla scadenza.",
-                          )}
-                        >
-                          Rifiuta
-                        </Button>
                         <Button
                           disabled={busy || !actions}
                           onClick={() => actions && perform(
@@ -131,71 +133,91 @@ export default function ApprovalPage({ component, data }: MicrofrontendProps<App
                         >
                           Approva una volta
                         </Button>
+                        <Button
+                          variant="outline"
+                          disabled={busy || !actions}
+                          onClick={() => actions && perform(
+                            () => actions.deny(item.id),
+                            "Richiesta rifiutata. I tentativi identici restano bloccati fino alla scadenza.",
+                          )}
+                        >
+                          Rifiuta
+                        </Button>
                       </div>
                     </li>
                   ))}
                 </ol>
+                <p className="max-w-[65ch] text-sm leading-6 text-muted-foreground">
+                  Confronta ID e impronta con quelli in chat o nella missione: se cambiano i parametri, cambia
+                  l’impronta. Rifiuta le richieste che non riconosci.
+                </p>
               </>
             )}
           </section>
-          <section aria-labelledby="approval-history">
-            <h2 id="approval-history" className="border-b pb-3 text-lg font-semibold">Cronologia</h2>
-            {history.some((item) => item.status === "used") && (
-              <p className="mt-4 text-sm text-muted-foreground">
-                “Utilizzata” indica che l’approvazione è già servita per un tentativo. Questo non conferma che l’azione sia riuscita.
-              </p>
-            )}
-            {!history.length ? (
-              <p className="py-6 text-sm text-muted-foreground">Qui vedrai le richieste già esaminate o scadute.</p>
-            ) : (
+          {history.length > 0 && (
+            <section aria-labelledby="approval-history">
+              <CardTitle id="approval-history">Cronologia</CardTitle>
               <ol className="divide-y">
                 {history.map((item) => {
                   const status = item.status === "granted" && item.expiresAt <= now
                     ? "expired" : item.status;
 
                   return (
-                    <li key={item.id} className="flex flex-wrap items-start justify-between gap-3 py-4">
-                      <Request item={item}>
+                    <li key={item.id} className="flex items-start justify-between gap-x-6 py-4 max-sm:flex-col">
+                      <Request item={item} title={preview(item.description)}>
                         {status === "granted" && "Scade il "}
                         <Timestamp at={
                           status === "granted" || status === "expired"
                             ? item.expiresAt : item.usedAt ?? item.decidedAt
                         } />
                       </Request>
-                      <Badge variant={status === "granted" ? "success" : "outline"}>
+                      <span className={cn("shrink-0 text-sm leading-6 text-muted-foreground", status === "granted" && "text-success")}>
                         {statuses[status]}
-                      </Badge>
+                      </span>
                     </li>
                   );
                 })}
               </ol>
-            )}
-          </section>
+              {history.some((item) => item.status === "used") && (
+                <p className="text-sm leading-6 text-muted-foreground">
+                  “Utilizzata” indica che l’approvazione è già servita per un tentativo. Questo non conferma che l’azione sia riuscita.
+                </p>
+              )}
+            </section>
+          )}
         </div>
       )}
     </MicrofrontendFrame>
   );
 }
 
-function Request({ item, children }: {
+function Request({ item, title, children }: {
   item: ApprovalSnapshot["pending"][number];
-  children: React.ReactNode;
+  title: string;
+  children: ReactNode;
 }) {
   return (
-    <div className="min-w-0 space-y-1 text-sm">
-      <h3 className="break-all font-semibold">{item.capabilityId}</h3>
-      <p>{preview(item.description)}</p>
-      <p className="text-xs text-muted-foreground">
-        ID richiesta <code className="select-all break-all">{item.id}</code>
+    <div className="min-w-0 flex-1 basis-72 text-sm leading-6 text-muted-foreground">
+      <h3 className="text-[15px] font-semibold text-foreground">{title}</h3>
+      <p>
+        <code className="font-mono text-[13px]">{item.capabilityId}</code>
+        {" · "}{children}
       </p>
-      <p className="text-xs">
-        Impronta <code className="select-all font-semibold">{item.fingerprintPrefix}</code>
+      <p>
+        ID <code className="font-mono text-[13px] select-all">{item.id}</code>
+        {" · "}Impronta <code className="font-mono text-[13px] font-semibold text-foreground select-all">{item.fingerprintPrefix}</code>
       </p>
-      <p className="text-xs tabular-nums text-muted-foreground">{children}</p>
     </div>
   );
 }
 
 function Timestamp({ at }: { at: number }) {
   return <time dateTime={new Date(at).toISOString()}>{dateTime.format(at)}</time>;
+}
+
+function timeLeft(ms: number) {
+  const minutes = Math.ceil(ms / 60_000);
+  const relative = new Intl.RelativeTimeFormat("it-IT");
+
+  return minutes < 60 ? relative.format(minutes, "minute") : relative.format(Math.round(minutes / 60), "hour");
 }

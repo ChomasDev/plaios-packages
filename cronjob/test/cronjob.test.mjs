@@ -80,3 +80,63 @@ test("rejects second-level schedules by default and persists lifecycle changes",
   await adapter.close();
   await provider.close();
 });
+
+test("the home shows the next runs and the last failure", async () => {
+  const provider = new SQLiteDatabaseProvider({ databasePath: ":memory:" });
+  const next = new Date(Date.now() + 3_600_000);
+  let run;
+  const adapter = new CronjobAdapter({
+    database: provider.scope("cronjob"),
+    userId: "thomas",
+    scheduler: {
+      validate: () => true,
+      schedule: (_expression, callback) => {
+        run = callback;
+        return { destroy() {}, getNextRun: () => next };
+      },
+    },
+  });
+  void adapter.start(async () => { throw new Error("offline"); });
+  await new Promise((resolve) => setImmediate(resolve));
+  await adapter.addCronjob({ name: "Briefing", cronExpression: "0 9 * * *", prompt: "Prepara il briefing" });
+
+  assert.deepEqual((await adapter.homeItems({ userId: "thomas" })).map(({ kind, title, at }) => [kind, title, at]), [
+    ["scheduled", "Briefing", next.toISOString()],
+  ]);
+  assert.deepEqual(await adapter.homeItems({ userId: "altro" }), []);
+
+  await run();
+  const failed = (await adapter.homeItems({ userId: "thomas" })).find(({ kind }) => kind === "news");
+  assert.equal(failed.title, "Briefing non riuscito");
+  assert.equal(failed.detail, "offline");
+
+  await adapter.stop();
+  provider.close();
+});
+
+test("a change keeps the other fields, reschedules only an active job and refuses a taken name", async () => {
+  const { adapter, callbacks, provider } = fixture();
+  const listening = adapter.start(async () => undefined);
+  await new Promise((resolve) => setImmediate(resolve));
+  await adapter.addCronjob({ name: "daily", cronExpression: "0 9 * * *", prompt: "Say hello" });
+  await adapter.addCronjob({ name: "weekly", cronExpression: "0 9 * * 1", prompt: "Say bye" });
+
+  const input = { action: "update", idOrName: "daily", name: null, cronExpression: "0 7 * * *", prompt: null, timezone: null, preferredOutputChannel: null };
+  const { data: { job } } = await adapter.execute(input, { callId: "test", userId: "thomas" });
+  assert.deepEqual([job.name, job.cronExpression, job.prompt, job.preferredOutputChannel], ["daily", "0 7 * * *", "Say hello", "telegram"]);
+  assert.equal(callbacks.length, 3);
+
+  await adapter.suspendCronjob("daily");
+  const { actions } = await adapter.microfrontendData();
+  const { jobs } = await actions.update(job.id, { prompt: "Say good morning" });
+  assert.deepEqual([jobs[0].prompt, jobs[0].status], ["Say good morning", "suspended"]);
+  assert.equal(callbacks.length, 3);
+
+  await assert.rejects(actions.update(job.id, { name: "Weekly" }), /unique/);
+  await assert.rejects(actions.update(job.id, { cronExpression: "never" }), /cron/i);
+  await assert.rejects(actions.update("missing", { name: "x" }), /not found/);
+
+  await adapter.stop();
+  await listening;
+  await provider.close();
+});

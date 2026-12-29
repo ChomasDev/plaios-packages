@@ -1,4 +1,5 @@
-import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from "@plaios/microfrontend";
+import { Button, Facts, cn } from "@plaios/microfrontend";
+import type { ReactNode } from "react";
 import type { Checkpoint, Control, MissionStatus, MissionView } from "../../src/contracts.js";
 
 const labels: Record<MissionStatus, string> = {
@@ -15,7 +16,21 @@ const labels: Record<MissionStatus, string> = {
   cancelled: "Annullata",
 };
 
-const dateFormat = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeStyle: "short" });
+const tones: Partial<Record<MissionStatus, string>> = {
+  approval: "text-warning",
+  uncertain: "text-warning",
+  verified: "text-success",
+  failed: "text-destructive",
+  expired: "text-destructive",
+};
+
+const closed: MissionStatus[] = ["failed", "uncertain", "cancelled", "expired"];
+const dateFormat = new Intl.DateTimeFormat("it-IT", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
 
 function Time({ iso }: { iso: string }) {
   return <time dateTime={iso}>{dateFormat.format(new Date(iso))}</time>;
@@ -41,55 +56,57 @@ function explanation({ status, detail, eventReceivedAt, waitFor }: MissionView) 
   }
 }
 
+function stepState(step: Checkpoint, status: MissionStatus, current: boolean) {
+  if (step.verifiedAt) return "Verificato";
+
+  if (status === "uncertain" && step.attempts) return "Esito incerto";
+
+  if (closed.includes(status)) return step.attempts ? "Non verificato" : "Non eseguito";
+
+  if (!current) return "In attesa";
+
+  if (status === "approval") return "Da approvare";
+
+  if (status === "running") return "Verifica in corso";
+
+  return status === "retrying" ? "Da riprovare" : "Da verificare";
+}
+
 function Step({ step, index, current, status }: {
   step: Checkpoint;
   index: number;
   current: boolean;
   status: MissionStatus;
 }) {
-  const state = step.verifiedAt ? "Verificato"
-    : status === "uncertain" && step.attempts ? "Esito incerto"
-    : ["failed", "uncertain", "cancelled", "expired"].includes(status) ? (step.attempts ? "Non verificato" : "Non eseguito")
-    : !current ? "In attesa"
-    : status === "approval" ? "Da approvare"
-    : status === "running" ? "Verifica in corso"
-    : status === "retrying" ? "Da riprovare"
-    : "Da verificare";
   const observed = step.observed ?? (step.verifiedAt ? step.equals : undefined);
 
   return (
-    <li className="flex items-start gap-3 py-4 first:pt-0 last:pb-0" aria-current={current ? "step" : undefined}>
-      <span aria-hidden="true" className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${
-        step.verifiedAt
-          ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
-          : current ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
-      }`}>
+    <li className="flex gap-3" aria-current={current ? "step" : undefined}>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border border-input text-xs font-semibold text-muted-foreground",
+          current && (status === "approval" ? "border-warning text-warning" : "border-primary text-primary"),
+          step.verifiedAt && "border-success bg-success text-background",
+        )}
+      >
         {step.verifiedAt ? "✓" : index + 1}
       </span>
-      <div className="min-w-0 flex-1 space-y-1">
-        <p className={`text-xs font-medium ${step.verifiedAt ? "text-emerald-800 dark:text-emerald-300" : "text-muted-foreground"}`}>
-          Passo {index + 1} · {state}
-        </p>
-        <p className="font-medium leading-5">{step.title}</p>
+      <div className="min-w-0">
+        <p className="text-[15px] leading-6 font-medium">{step.title}</p>
+        <p className="text-sm leading-6 text-muted-foreground">Passo {index + 1} · {stepState(step, status, current)}</p>
         {observed !== undefined && (
-          <p className="text-sm">
+          <p className="text-sm leading-6 text-muted-foreground">
             {step.verifiedAt ? "Risultato" : "Ultimo valore"} <strong>{JSON.stringify(observed)}</strong>
-            {!step.verifiedAt && <> · Atteso <strong>{JSON.stringify(step.equals)}</strong></>}
+            {!step.verifiedAt && <>, atteso <strong>{JSON.stringify(step.equals)}</strong></>}
           </p>
         )}
-        <details className="text-xs leading-5 text-muted-foreground">
-          <summary className="cursor-pointer">Dettagli della verifica</summary>
-          <p>Operazione <code>{step.capabilityId}{step.action && `:${step.action}`}</code></p>
-          <p>Condizione <code>{step.path} = {JSON.stringify(step.equals)}</code></p>
-          {step.attempts > 0 && <p>Tentativi effettuati · {step.attempts}</p>}
-          {step.verifiedAt && <p>Verificato il <Time iso={step.verifiedAt} /></p>}
-        </details>
       </div>
     </li>
   );
 }
 
-interface CardProps {
+interface MissionProps {
   mission: MissionView;
   eventsEnabled: boolean;
   listening: boolean;
@@ -97,7 +114,8 @@ interface CardProps {
   onControl?: (action: Control) => void;
 }
 
-export function MissionCard({ mission, eventsEnabled, listening, busy, onControl }: CardProps) {
+/** One mission. Without `onControl` it is over, and its steps fold away. */
+export function Mission({ mission, eventsEnabled, listening, busy, onControl }: MissionProps) {
   const { id, goal, status, steps } = mission;
   const verified = steps.filter(({ verifiedAt }) => verifiedAt).length;
   const next = steps[verified];
@@ -105,82 +123,61 @@ export function MissionCard({ mission, eventsEnabled, listening, busy, onControl
   const paused = status === "paused";
   const detail = explanation(mission);
   const titleId = "mission-title-" + id;
+  const checklist = (
+    <ol className="space-y-4" aria-label="Passi della missione">
+      {steps.map((step, index) => (
+        <Step key={index} step={step} index={index} current={index === verified && Boolean(onControl)} status={status} />
+      ))}
+    </ol>
+  );
 
   return (
-    <Card id={`mission-${id}`} aria-labelledby={titleId} className="min-w-0">
-      <CardHeader className="space-y-3 p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2" aria-live="polite" aria-atomic="true">
-          <Badge
-            variant={status === "verified" ? "success" : "outline"}
-            className={approval ? "border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200" : undefined}
-          >
-            {labels[status]}
-          </Badge>
-          <span className="text-xs tabular-nums text-muted-foreground">Passi verificati · {verified} di {steps.length}</span>
+    <article
+      id={`mission-${id}`}
+      aria-labelledby={titleId}
+      className="grid gap-x-14 gap-y-6 py-6 [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]"
+    >
+      <div className="min-w-0 space-y-4">
+        <div className="space-y-1">
+          <h3 id={titleId} className="text-[17px] leading-6 font-semibold text-pretty">{goal}</h3>
+          <p className="text-sm leading-6 text-muted-foreground" aria-live="polite" aria-atomic="true">
+            <span className={cn("font-medium", tones[status])}>{labels[status]}</span>
+            {" · "}Passi verificati · {verified} di {steps.length}
+            {onControl && <>{" · "}Scade il <Time iso={mission.deadline} /></>}
+          </p>
         </div>
-        <CardTitle id={titleId} className="text-base leading-snug">{goal}</CardTitle>
-        <progress className="block h-1.5 w-full" aria-label="Passi verificati" value={verified} max={steps.length} />
-      </CardHeader>
-      <CardContent className="space-y-4 p-4 text-sm sm:p-5">
         {approval && next && (
-          <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 leading-5">
-            <p className="font-semibold">Il passo {verified + 1} richiede la tua approvazione</p>
-            <p>
-              In Main apri <strong>Approvazioni</strong>. Controlla la richiesta per{" "}
-              <code className="text-xs">{next.capabilityId}</code> e scegli se approvarla o rifiutarla.
+          <div className="max-w-[65ch] space-y-1 text-[15px] leading-6">
+            <p className="font-medium">Il passo {verified + 1} richiede la tua approvazione.</p>
+            <p className="text-muted-foreground">
+              Apri Approvazioni e valuta la richiesta per <code className="font-mono text-[13px]">{next.capabilityId}</code>.
+              {listening && (eventsEnabled
+                ? " Se approvi, la missione riprende da questo passo."
+                : " Dopo la decisione, torna qui e scegli «Ricontrolla richiesta».")}
             </p>
-            {mission.approvalId && <p className="text-xs">ID richiesta · <code>{mission.approvalId}</code></p>}
-            {listening && (
-              <p>{eventsEnabled
-                ? "Se approvi, la missione riprende da questo passo."
-                : "Dopo la decisione, torna qui e scegli «Ricontrolla richiesta»."}</p>
-            )}
           </div>
         )}
-        {detail && <p className="leading-5">{detail}</p>}
+        {detail && <p className="max-w-[65ch] text-[15px] leading-6">{detail}</p>}
+        {mission.nextAttemptAt && status === "retrying" && (
+          <p className="text-sm text-muted-foreground">Prossimo tentativo il <Time iso={mission.nextAttemptAt} /></p>
+        )}
         {mission.detail.endsWith("Notification delivery could not be confirmed.") && (
           <p className="text-sm text-muted-foreground">Non è stato possibile confermare la consegna della notifica.</p>
         )}
-        <ol className="divide-y" aria-label="Passi della missione">
-          {steps.map((step, index) => (
-            <Step key={index} step={step} index={index} current={index === verified && Boolean(onControl)} status={status} />
-          ))}
-        </ol>
-        <div className="space-y-1 border-t pt-3 text-xs leading-5 text-muted-foreground">
-          {mission.nextAttemptAt && status === "retrying" && (
-            <p>Prossimo tentativo · <Time iso={mission.nextAttemptAt} /></p>
-          )}
-          {onControl && <p>Scadenza · <Time iso={mission.deadline} /></p>}
-          <details>
-            <summary className="cursor-pointer">Dettagli della missione</summary>
-            <p>ID missione · <code>{id}</code></p>
-            <p>Creata il <Time iso={mission.createdAt} /></p>
-            {!onControl && <p>Scadenza · <Time iso={mission.deadline} /></p>}
-            {mission.waitFor && (
-              <>
-                <p>{mission.eventReceivedAt ? "Evento ricevuto" : "Evento richiesto"} · <code>{mission.waitFor.type}</code></p>
-                <p>Origine · <code>{mission.waitFor.source}</code></p>
-                <p>ID di correlazione · <code>{mission.waitFor.correlationId}</code></p>
-              </>
-            )}
-            {mission.dependsOn.length > 0 && <p>Missioni richieste · {mission.dependsOn.join(", ")}</p>}
-            {approval && eventsEnabled && onControl && (
-              <div className="mt-2 space-y-2">
-                <p>Se hai già deciso e la missione è ancora in attesa, controlla di nuovo la richiesta.</p>
-                <Button variant="outline" disabled={busy} onClick={() => onControl("resume")}>Ricontrolla richiesta</Button>
-              </div>
-            )}
-          </details>
-        </div>
         {onControl && (
           <div className="flex flex-wrap gap-2" role="group" aria-labelledby={titleId}>
-            {(!approval || !eventsEnabled) && (
-              <Button variant="outline" disabled={busy} onClick={() => onControl(paused || approval ? "resume" : "pause")}>
-                {approval ? "Ricontrolla richiesta" : paused ? "Riprendi" : "Metti in pausa"}
-              </Button>
-            )}
             <Button
-              variant="destructive"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => onControl(paused || approval ? "resume" : "pause")}
+            >
+              {approval ? "Ricontrolla richiesta" : paused ? "Riprendi" : "Metti in pausa"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-destructive hover:text-destructive"
               disabled={busy}
               onClick={() => {
                 if (window.confirm("Vuoi annullare la missione? Le azioni già eseguite resteranno in vigore.")) {
@@ -192,7 +189,56 @@ export function MissionCard({ mission, eventsEnabled, listening, busy, onControl
             </Button>
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+      <div className="min-w-0 space-y-4">
+        {onControl ? checklist : <Fold title="Passi e risultati">{checklist}</Fold>}
+        <Fold title="Dettagli tecnici">
+          <TechnicalDetails mission={mission} />
+        </Fold>
+      </div>
+    </article>
+  );
+}
+
+function Fold({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <details>
+      <summary className="w-fit rounded-md text-sm font-medium text-muted-foreground hover:text-foreground">{title}</summary>
+      <div className="mt-3">{children}</div>
+    </details>
+  );
+}
+
+function TechnicalDetails({ mission }: { mission: MissionView }) {
+  const { waitFor } = mission;
+
+  return (
+    <Facts
+      items={[
+        { label: "ID missione", value: <code>{mission.id}</code> },
+        ...(mission.approvalId ? [{ label: "ID richiesta", value: <code>{mission.approvalId}</code> }] : []),
+        { label: "Creata", value: <Time iso={mission.createdAt} /> },
+        { label: "Scadenza", value: <Time iso={mission.deadline} /> },
+        ...(waitFor ? [
+          { label: mission.eventReceivedAt ? "Evento ricevuto" : "Evento richiesto", value: <code>{waitFor.type}</code> },
+          { label: "Origine", value: <code>{waitFor.source}</code> },
+          { label: "ID di correlazione", value: <code>{waitFor.correlationId}</code> },
+        ] : []),
+        ...(mission.dependsOn.length ? [{ label: "Missioni richieste", value: mission.dependsOn.join(", ") }] : []),
+        ...mission.steps.map((step, index) => ({
+          label: `Passo ${index + 1}`,
+          value: (
+            <>
+              <code className="block">{step.capabilityId}{step.action && `:${step.action}`}</code>
+              <code className="block">{step.path} = {JSON.stringify(step.equals)}</code>
+              <span className="block font-normal text-muted-foreground">
+                {step.attempts === 1 ? "1 tentativo" : `${step.attempts} tentativi`}
+                {step.verifiedAt && <>, verificato il <Time iso={step.verifiedAt} /></>}
+              </span>
+            </>
+          ),
+        })),
+      ]}
+    />
   );
 }

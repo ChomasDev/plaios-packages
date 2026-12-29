@@ -8,12 +8,16 @@ import type {
   CapabilityResult,
   Database,
   DatabaseRecord,
+  HomeContext,
+  HomeContributor,
+  HomeItem,
   InputInterface,
   InputListener,
   InputMessage,
 } from "@plaios/core/domain";
 
 const TABLE = "jobs";
+const DAY_MS = 24 * 60 * 60_000;
 
 export type CronjobStatus = "active" | "suspended";
 
@@ -65,6 +69,7 @@ export interface CronjobAdapterOptions {
 
 export type ManageCronjobsAction =
   | "add"
+  | "update"
   | "list"
   | "suspend"
   | "resume"
@@ -100,6 +105,7 @@ export interface CronjobMicrofrontendData {
   actions: {
     refresh(): Promise<CronjobMicrofrontendData>;
     add(options: AddCronjobOptions): Promise<CronjobMicrofrontendData>;
+    update(idOrName: string, changes: Partial<AddCronjobOptions>): Promise<CronjobMicrofrontendData>;
     suspend(idOrName: string): Promise<CronjobMicrofrontendData>;
     resume(idOrName: string): Promise<CronjobMicrofrontendData>;
     remove(idOrName: string): Promise<CronjobMicrofrontendData>;
@@ -108,7 +114,7 @@ export interface CronjobMicrofrontendData {
 
 const DOCS = `# manage_cronjobs
 
-Adds, lists, suspends, resumes and removes persistent scheduled prompts. At each tick an active job sends its \`prompt\` into the normal agent pipeline (acting as the configured user, so it can recall that user's memory) and the answer goes to its preferred output channel. Jobs survive restarts.
+Adds, changes, lists, suspends, resumes and removes persistent scheduled prompts. At each tick an active job sends its \`prompt\` into the normal agent pipeline (acting as the configured user, so it can recall that user's memory) and the answer goes to its preferred output channel. Jobs survive restarts.
 
 ## When to use
 - The user wants something recurring or at a fixed time: "ogni mattina alle 8 mandami il meteo", "every Monday summarize ...", reminders.
@@ -118,8 +124,9 @@ Adds, lists, suspends, resumes and removes persistent scheduled prompts. At each
 ## Inputs
 Every field is required; set the ones the action does not use to null.
 - \`{"action": "add", "idOrName": null, "name": "morning-weather", "cronExpression": "0 8 * * *", "prompt": "Dimmi il meteo di oggi a Treviso.", "timezone": null, "preferredOutputChannel": null}\`
+- \`{"action": "update", "idOrName": "morning-weather", "name": null, "cronExpression": "0 7 * * *", "prompt": null, "timezone": null, "preferredOutputChannel": null}\` changes only the fields that are not null.
 - \`{"action": "suspend", "idOrName": "morning-weather", "name": null, "cronExpression": null, "prompt": null, "timezone": null, "preferredOutputChannel": null}\`
-Write \`prompt\` as a self-contained instruction for a future run that has no chat context. There is no edit action: to change a job, remove it and add it again.
+Write \`prompt\` as a self-contained instruction for a future run that has no chat context.
 
 ## Limits and failures
 - Five-field cron only (minute hour day month weekday); second-level schedules are rejected unless enabled. Times use the IANA \`timezone\` (default from config).
@@ -129,33 +136,33 @@ Write \`prompt\` as a self-contained instruction for a future run that has no ch
 
 const manifest: CapabilityManifest = {
   id: "cronjobs.manage",
-  version: "1.0.0",
+  version: "1.1.0",
   name: "manage_cronjobs",
   description:
-    "Adds, lists, suspends, resumes, or removes persistent scheduled prompts. Active jobs enter the normal AgentOS input pipeline at the configured time.",
+    "Adds, changes, lists, suspends, resumes, or removes persistent scheduled prompts. Active jobs enter the normal AgentOS input pipeline at the configured time.",
   inputSchema: {
     type: "object",
     properties: {
       action: {
         type: "string",
-        enum: ["add", "list", "suspend", "resume", "remove"],
+        enum: ["add", "update", "list", "suspend", "resume", "remove"],
       },
       idOrName: {
         type: ["string", "null"],
         description:
-          "Job ID or exact name for suspend, resume, or remove; otherwise null.",
+          "Job ID or exact name for update, suspend, resume, or remove; otherwise null.",
       },
       name: {
         type: ["string", "null"],
-        description: "Unique job name for add; otherwise null.",
+        description: "Unique job name for add, or the new name for update; otherwise null.",
       },
       cronExpression: {
         type: ["string", "null"],
-        description: "Standard five-field cron expression for add; otherwise null.",
+        description: "Standard five-field cron expression for add or update; otherwise null.",
       },
       prompt: {
         type: ["string", "null"],
-        description: "Agent prompt to run on schedule for add; otherwise null.",
+        description: "Agent prompt to run on schedule for add or update; otherwise null.",
       },
       timezone: {
         type: ["string", "null"],
@@ -221,7 +228,7 @@ const manifest: CapabilityManifest = {
 
 /** A single live instance serves both the cron input and cronjobs.manage tool. */
 export class CronjobAdapter
-  implements InputInterface, Capability<ManageCronjobsInput, ManageCronjobsOutput>
+  implements InputInterface, Capability<ManageCronjobsInput, ManageCronjobsOutput>, HomeContributor
 {
   readonly channel = "cronjob" as const;
   readonly manifest = manifest;
@@ -304,6 +311,16 @@ export class CronjobAdapter
           });
           return success(`Cron job "${job.name}" added`, job);
         }
+        case "update":
+          return this.changeExisting(input.idOrName, "changed", (target) =>
+            this.updateCronjob(target, {
+              name: input.name ?? undefined,
+              cronExpression: input.cronExpression ?? undefined,
+              prompt: input.prompt ?? undefined,
+              timezone: input.timezone ?? undefined,
+              preferredOutputChannel: input.preferredOutputChannel ?? undefined,
+            }),
+          );
         case "list": {
           const jobs = await this.listCronjobs();
           return {
@@ -351,6 +368,41 @@ export class CronjobAdapter
     return DOCS;
   }
 
+  /** The jobs of the next day, and those whose last run failed. */
+  async homeItems({ userId, signal }: HomeContext): Promise<HomeItem[]> {
+    if ((this.userId && userId !== this.userId) || signal?.aborted) return [];
+
+    const jobs = (await this.listCronjobs()).filter(({ status }) => status === "active");
+
+    return jobs.flatMap((job): HomeItem[] => {
+      const next = this.tasks.get(job.id)?.getNextRun();
+      const items: HomeItem[] = [];
+
+      if (next && next.getTime() - Date.now() <= DAY_MS) {
+        items.push({
+          id: `next-${job.id}`,
+          kind: "scheduled",
+          title: job.name,
+          detail: job.prompt.slice(0, 200),
+          at: next.toISOString(),
+        });
+      }
+
+      if (job.lastError) {
+        items.push({
+          id: `failed-${job.id}-${job.lastRunAt ?? ""}`,
+          kind: "news",
+          title: `${job.name} non riuscito`,
+          detail: job.lastError.slice(0, 300),
+          at: job.lastRunAt,
+          prompt: job.prompt.slice(0, 4_000),
+        });
+      }
+
+      return items;
+    });
+  }
+
   async microfrontendData(): Promise<CronjobMicrofrontendData> {
     const jobs = await this.listCronjobs();
     return {
@@ -368,6 +420,10 @@ export class CronjobAdapter
         refresh: () => this.microfrontendData(),
         add: async (options) => {
           await this.addCronjob(options);
+          return this.microfrontendData();
+        },
+        update: async (target, changes) => {
+          await this.requireJobChange(target, (value) => this.updateCronjob(value, changes));
           return this.microfrontendData();
         },
         suspend: async (target) => {
@@ -416,6 +472,36 @@ export class CronjobAdapter
     await this.database.add<CronjobRow>(TABLE, toRow(job));
     if (this.listening) this.scheduleJob(job);
     return job;
+  }
+
+  /** Fields left out, or empty, stay as they are. A suspended job stays suspended. */
+  async updateCronjob(idOrName: string, changes: Partial<AddCronjobOptions>): Promise<Cronjob | undefined> {
+    const job = await this.getCronjob(idOrName);
+    if (!job) return undefined;
+
+    const name = optionalText(changes.name) ?? job.name;
+    const cronExpression = optionalText(changes.cronExpression) ?? job.cronExpression;
+    const timezone = optionalText(changes.timezone) ?? job.timezone;
+    this.validateSchedule(cronExpression, timezone);
+
+    const others = (await this.listCronjobs()).filter(({ id }) => id !== job.id);
+    if (others.some((other) => other.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`Cron job name must be unique: "${name}"`);
+    }
+
+    await this.database.update<CronjobRow>(TABLE, job.id, {
+      name,
+      cronExpression,
+      timezone,
+      prompt: optionalText(changes.prompt) ?? job.prompt,
+      preferredOutputChannel: optionalText(changes.preferredOutputChannel) ?? job.preferredOutputChannel ?? null,
+      updatedAt: new Date(),
+      lastError: null,
+    });
+    const updated = await this.getCronjob(job.id);
+    if (updated?.status === "active" && this.listening) this.scheduleJob(updated);
+
+    return updated;
   }
 
   async listCronjobs(): Promise<Cronjob[]> {
@@ -543,6 +629,7 @@ export class CronjobAdapter
       metadata: {
         preferredOutputChannel: job.preferredOutputChannel,
         proactive: true,
+        title: job.name,
         cronjob: {
           id: job.id,
           name: job.name,

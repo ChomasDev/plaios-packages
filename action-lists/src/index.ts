@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   Capability,
   CapabilityExecutionContext,
@@ -5,6 +6,9 @@ import type {
   Database,
   DatabaseRecord,
   DatabaseStructure,
+  HomeContext,
+  HomeContributor,
+  HomeItem,
   MainContext,
   MainContributor,
   MainSummary,
@@ -47,9 +51,26 @@ interface ListView {
   completed: string[];
 }
 
+/** The edits a person makes on the page. The agent uses the capability instead. */
+const edits = ["add", "complete", "reopen", "remove"] as const;
+export type ListEdit = (typeof edits)[number];
+
+/** What the page says when an edit fails. The capability answers a model, in English. */
+const REASONS: Partial<Record<string, string>> = {
+  VALIDATION_ERROR: "Il nome o la voce non vanno bene. Accorciali e riprova.",
+  LIST_NOT_FOUND: "Questa lista non c’è più.",
+  ITEM_NOT_FOUND: "Questa voce non c’è più.",
+  ITEM_LIMIT: "La lista è piena. Togli qualche voce fatta e riprova.",
+  LIST_LIMIT: "Hai già troppe liste. Svuotane una e riprova.",
+};
+
 export interface ListsDashboard {
   ownerConfigured: boolean;
   lists: ListView[];
+  actions?: {
+    refresh(): Promise<ListsDashboard>;
+    edit(edit: ListEdit, listName: string, items: string[]): Promise<ListsDashboard>;
+  };
 }
 
 export type ListsOutput =
@@ -74,7 +95,7 @@ const structure: DatabaseStructure = {
   },
 };
 
-export class ListsCapability implements Capability<ListsInput, ListsOutput>, MainContributor {
+export class ListsCapability implements Capability<ListsInput, ListsOutput>, MainContributor, HomeContributor {
   readonly manifest = manifest;
   private readonly database: Database;
   private readonly webOwner?: string;
@@ -129,8 +150,54 @@ export class ListsCapability implements Capability<ListsInput, ListsOutput>, Mai
   async microfrontendData(): Promise<ListsDashboard> {
     if (!this.webOwner) return { ownerConfigured: false, lists: [] };
 
+    return this.dashboard(this.webOwner);
+  }
+
+  private async dashboard(owner: string): Promise<ListsDashboard> {
+    const lists = await this.rows(owner);
+
+    return {
+      ownerConfigured: true,
+      lists: lists.map(view),
+      actions: {
+        refresh: () => this.dashboard(owner),
+        edit: async (action, listName, items) => {
+          if (!edits.includes(action)) throw new Error("Modifica non valida.");
+
+          const result = await this.change({ action, listName, items }, owner);
+          if (!result.success) throw new Error(REASONS[result.error.code] ?? "Non ho potuto salvare la modifica. Riprova.");
+
+          return this.dashboard(owner);
+        },
+      },
+    };
+  }
+
+  async homeItems({ userId, signal }: HomeContext): Promise<HomeItem[]> {
+    if (!this.webOwner || userOwner(userId) !== this.webOwner || signal?.aborted) return [];
+
     const lists = await this.rows(this.webOwner);
-    return { ownerConfigured: true, lists: lists.map(view) };
+
+    return lists.flatMap((list) => view(list).open.map((text) => ({
+      id: homeId(list, text),
+      kind: "todo" as const,
+      title: text,
+      detail: list.name,
+    })));
+  }
+
+  async settleHomeItem({ userId }: HomeContext, id: string): Promise<boolean> {
+    if (!this.webOwner || userOwner(userId) !== this.webOwner) return false;
+
+    for (const list of await this.rows(this.webOwner)) {
+      const text = view(list).open.find((item) => homeId(list, item) === id);
+      if (!text) continue;
+
+      const result = await this.change({ action: "complete", listName: list.name, items: [text] }, this.webOwner);
+      return result.success;
+    }
+
+    return false;
   }
 
   private ensureDatabase(): Promise<void> {
@@ -156,13 +223,19 @@ export class ListsCapability implements Capability<ListsInput, ListsOutput>, Mai
       return failure("VALIDATION_ERROR", "Use only action, listName and items.");
     }
 
-    // Two quick messages or parallel tool calls can edit the same list. Keep the
-    // read, validation and single-row write together for each owner.
+    return this.change(input, owner, context.signal);
+  }
+
+  /**
+   * Two quick messages or parallel tool calls can edit the same list. Keep the
+   * read, validation and single-row write together for each owner.
+   */
+  private async change(input: ListsInput, owner: string, signal?: AbortSignal): Promise<Result> {
     const previous = this.pending.get(owner) ?? Promise.resolve();
     const request = previous
       .then(async () => {
-        if (context.signal?.aborted) return cancelled();
-        return this.apply(input, owner, context.signal);
+        if (signal?.aborted) return cancelled();
+        return this.apply(input, owner, signal);
       })
       .catch((): Result => ({
         success: false,
@@ -283,6 +356,11 @@ function view({ name, items }: ListRow): ListView {
   for (const item of items) (item.completed ? completed : open).push(item.text);
 
   return { listName: name, open, completed };
+}
+
+/** Item texts are too long for an id and must not reach a log through one. */
+function homeId({ id }: ListRow, text: string): string {
+  return createHash("sha256").update(JSON.stringify([id, text])).digest("hex").slice(0, 32);
 }
 
 function failure(code: string, message: string): Result {

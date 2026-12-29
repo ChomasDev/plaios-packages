@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import forceAtlas2Module from "graphology-layout-forceatlas2";
 import FA2LayoutModule from "graphology-layout-forceatlas2/worker.js";
 import Sigma from "sigma";
+import { prefersCalm, useGraphColors } from "./graph-colors.js";
 import { Control } from "./graph-controls.js";
 import {
   buildGraph,
@@ -12,6 +14,18 @@ import {
   type MemoryNodeAttributes,
 } from "./graph-view-model.js";
 import { installNodeDragging, type ForceLayout } from "./graph-dragging.js";
+
+const CALM_ITERATIONS = 200;
+const LAYOUT_SETTINGS = {
+  barnesHutOptimize: true,
+  adjustSizes: true,
+  edgeWeightInfluence: 0.2,
+  gravity: 1.8,
+  linLogMode: true,
+  scalingRatio: 18,
+  slowDown: 7,
+  strongGravityMode: true,
+};
 
 export function GraphExplorer({
   nodes,
@@ -38,37 +52,43 @@ export function GraphExplorer({
   const layoutRef = useRef<(ForceLayout & { kill(): void }) | null>(null);
   const [running, setRunning] = useState(true);
   const [hoveredId, setHoveredId] = useState<string>();
+  const colors = useGraphColors();
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     const graph = buildGraph(nodes, edges);
+    const calm = prefersCalm();
+
+    if (calm) arrangeAtOnce(graph);
+
     const renderer = new Sigma(graph, container, {
       allowInvalidContainer: true,
-      defaultEdgeColor: "#64748b",
+      defaultDrawNodeHover: (context, data, { labelFont, labelSize, labelWeight }) => {
+        if (!data.label) return;
+
+        const left = data.x + data.size + 2;
+        context.font = `${labelWeight} ${labelSize}px ${labelFont}`;
+        context.fillStyle = colors.background;
+        context.beginPath();
+        context.roundRect(left, data.y - labelSize, context.measureText(data.label).width + 12, labelSize * 2, labelSize);
+        context.fill();
+        context.fillStyle = colors.text;
+        context.fillText(data.label, left + 6, data.y + labelSize / 3);
+      },
+      defaultEdgeColor: colors.link,
       hideEdgesOnMove: true,
-      labelColor: { color: "#a7b0be" },
+      labelColor: { color: colors.text },
       labelDensity: 0.16,
-      labelFont: "ui-monospace, SFMono-Regular, Menlo, monospace",
-      labelRenderedSizeThreshold: 8,
-      labelSize: 10,
+      labelFont: getComputedStyle(container).fontFamily,
+      labelRenderedSizeThreshold: 6,
+      labelSize: 13,
       renderEdgeLabels: false,
-      stagePadding: 64,
+      stagePadding: Math.min(64, container.clientWidth / 6),
       zIndex: true,
     });
     const FA2Layout = FA2LayoutModule as unknown as ForceLayoutConstructor;
-    const layout = new FA2Layout(graph, {
-      settings: {
-        barnesHutOptimize: true,
-        adjustSizes: true,
-        edgeWeightInfluence: 0.2,
-        gravity: 1.8,
-        linLogMode: true,
-        scalingRatio: 18,
-        slowDown: 7,
-        strongGravityMode: true,
-      },
-    });
+    const layout = new FA2Layout(graph, { settings: LAYOUT_SETTINGS });
     renderer.on("clickNode", ({ node }) => onSelect(node));
     renderer.on("clickStage", () => onSelect());
     renderer.on("enterNode", ({ node }) => {
@@ -82,15 +102,23 @@ export function GraphExplorer({
     installNodeDragging(renderer, graph, layout, () => setRunning(true));
     rendererRef.current = renderer;
     layoutRef.current = layout;
-    layout.start();
-    setRunning(true);
+
+    if (!calm) layout.start();
+
+    setRunning(!calm);
+
+    // Sigma follows the window only. The page can also resize the graph on its own.
+    const observer = new ResizeObserver(() => renderer.resize().scheduleRefresh());
+    observer.observe(container);
+
     return () => {
+      observer.disconnect();
       layout.kill();
       renderer.kill();
       rendererRef.current = null;
       layoutRef.current = null;
     };
-  }, [edges, nodes, onSelect]);
+  }, [colors, edges, nodes, onSelect]);
 
   useEffect(() => {
     const renderer = rendererRef.current;
@@ -103,8 +131,9 @@ export function GraphExplorer({
         !disabled.has(data.nodeType) && data.searchable.includes(normalized),
       ),
     );
+    // Without a search the renderer picks the labels by itself, so they do not cover each other.
     const labelMatches = new Set(
-      [...matches]
+      (normalized ? [...matches] : [])
         .sort((left, right) => {
           const leftHasLabel = graph.getNodeAttribute(left, "label") ? 1 : 0;
           const rightHasLabel = graph.getNodeAttribute(right, "label") ? 1 : 0;
@@ -120,7 +149,7 @@ export function GraphExplorer({
     }
     renderer.setSetting("nodeReducer", (node, data) => ({
       ...data,
-      color: node === selectedId ? "#34d399" : data.color,
+      color: node === selectedId ? colors.accent : data.color,
       hidden: disabled.has(data.nodeType) || Boolean(normalized && !visible.has(node)),
       highlighted: labelMatches.has(node) || node === selectedId || node === hoveredId,
       label:
@@ -142,7 +171,7 @@ export function GraphExplorer({
       return {
         ...data,
         hidden: filtered || Boolean(outsideSearch) || outsideContext,
-        color: emphasized ? "rgba(52, 211, 153, 0.72)" : data.color,
+        color: emphasized ? colors.accent : data.color,
         size: emphasized ? Math.max(1, data.size * 1.8) : data.size,
         zIndex: emphasized ? 2 : 0,
       };
@@ -160,10 +189,10 @@ export function GraphExplorer({
         .getCamera()
         .animate(
           { x, y, ratio: matches.size === 1 ? 0.18 : 0.35 },
-          { duration: 350 },
+          { duration: prefersCalm() ? 0 : 350 },
         );
     }
-  }, [edgeMode, hiddenTypes, hoveredId, query, selectedId]);
+  }, [colors, edgeMode, edges, hiddenTypes, hoveredId, nodes, query, selectedId]);
 
   function toggleLayout() {
     const layout = layoutRef.current;
@@ -174,36 +203,33 @@ export function GraphExplorer({
   }
 
   function zoom(factor: number) {
-    rendererRef.current?.getCamera().animatedZoom({ duration: 220, factor });
+    rendererRef.current?.getCamera().animatedZoom({ duration: prefersCalm() ? 0 : 220, factor });
   }
 
   return (
     <div className="graph-explorer relative size-full">
       <div ref={containerRef} className="graph-container size-full" />
-      <div className="absolute bottom-3 left-3 z-10 flex gap-1">
+      <div className="absolute bottom-3 left-3 z-10 flex gap-1.5">
+        <Control label={running ? "Ferma il movimento" : "Riprendi il movimento"} icon={running ? "pause" : "play"} onClick={toggleLayout} />
+        <Control label="Ingrandisci" icon="plus" onClick={() => zoom(1.35)} />
+        <Control label="Riduci" icon="minus" onClick={() => zoom(0.75)} />
         <Control
-          label={running ? "Pause gravity" : "Resume gravity"}
-          onClick={toggleLayout}
-        >
-          {running ? "II" : ">"}
-        </Control>
-        <Control label="Zoom in" onClick={() => zoom(1.35)}>
-          +
-        </Control>
-        <Control label="Zoom out" onClick={() => zoom(0.75)}>
-          −
-        </Control>
-        <Control
-          label="Fit graph"
-          onClick={() =>
-            rendererRef.current?.getCamera().animatedReset({ duration: 350 })
-          }
-        >
-          FIT
-        </Control>
+          label="Mostra tutto il grafo"
+          icon="fit"
+          onClick={() => rendererRef.current?.getCamera().animatedReset({ duration: prefersCalm() ? 0 : 350 })}
+        />
       </div>
     </div>
   );
+}
+
+/** The finished layout in one step, for people who asked for less motion. */
+function arrangeAtOnce(graph: ReturnType<typeof buildGraph>) {
+  const forceAtlas2 = forceAtlas2Module as unknown as {
+    assign(target: typeof graph, options: { iterations: number; settings: typeof LAYOUT_SETTINGS }): void;
+  };
+
+  forceAtlas2.assign(graph, { iterations: CALM_ITERATIONS, settings: LAYOUT_SETTINGS });
 }
 
 type ForceLayoutConstructor = new (

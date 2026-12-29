@@ -1,20 +1,17 @@
 "use client";
 
 import {
-  Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
   CardTitle,
   ConfigurationEditor,
+  Empty,
   MicrofrontendFrame,
+  Notice,
   type MicrofrontendProps,
 } from "@plaios/microfrontend";
 import { useEffect, useState } from "react";
-import type { Dashboard, MissionView } from "../../src/contracts.js";
-import { MissionCard } from "./mission-card.js";
+import type { Dashboard, MissionPlan, MissionView } from "../../src/contracts.js";
+import { Mission } from "./mission-card.js";
 import { MissionForm } from "./mission-form.js";
 
 function active(mission: MissionView) {
@@ -46,6 +43,7 @@ export default function MissionPage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState(false);
+  const [creating, setCreating] = useState(false);
   const live = missions.filter(active);
   const past = missions.filter((mission) => !active(mission));
 
@@ -114,42 +112,74 @@ export default function MissionPage({
     }
   }
 
+  async function create(plan: MissionPlan) {
+    const created = await change(() => data!.actions!.create(plan));
+
+    if (created) setCreating(false);
+
+    return created;
+  }
+
+  const ready = Boolean(data?.ownerConfigured);
+
   return (
     <MicrofrontendFrame
       component={component}
       title="Mission Control"
-      description="Segui le missioni anche quando chiudi la chat. Ogni passo parte dopo la verifica del precedente."
+      description="Segui un obiettivo passo dopo passo, anche quando chiudi la chat."
+      actions={ready && (
+        <>
+          <Button variant="ghost" disabled={busy || !data?.queries} onClick={() => void refresh()}>Aggiorna</Button>
+          <Button
+            variant={creating ? "outline" : "default"}
+            aria-expanded={creating}
+            onClick={() => setCreating(!creating)}
+          >
+            {creating ? "Chiudi" : "Nuova missione"}
+          </Button>
+        </>
+      )}
     >
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {stale && <p role="alert" className="text-sm text-destructive">Dati non aggiornati. Riprova tra poco.</p>}
-      {!data?.ownerConfigured ? (
-        <p role="status" className="text-sm text-muted-foreground">
+      {error && <Notice tone="error">{error}</Notice>}
+      {stale && <Notice tone="error">Dati non aggiornati. Riprova tra poco.</Notice>}
+      {!data || !ready ? (
+        <Empty title="Manca il proprietario">
           Configura il proprietario di PLAIOS per vedere le sue missioni.
-        </p>
+        </Empty>
       ) : (
-        <div className="mission-control" aria-busy={busy}>
+        <div className="space-y-10" aria-busy={busy}>
           {!data.listening && (
-            <p className="mb-4 rounded-lg bg-muted p-3 text-sm" role="status">
+            <Notice tone="warning" role="status">
               L’esecuzione in background è ferma. Le missioni salvate restano disponibili.
-            </p>
+            </Notice>
           )}
-          <div className="mission-columns">
-            <section aria-label="Missioni" className="min-w-0 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="flex items-center gap-2 text-lg font-semibold">
-                  Missioni attive <Badge variant="secondary">{live.length}</Badge>
-                </h2>
-                <Button variant="outline" disabled={busy || !data.queries} onClick={() => void refresh()}>
-                  Aggiorna
-                </Button>
-              </div>
-              {!live.length && (
-                <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                  Nessuna missione attiva. Crea una missione per seguire un obiettivo passo dopo passo.
-                </p>
-              )}
+          {/* Hidden, not unmounted, so a half-written mission survives a look at the list. */}
+          <section hidden={!creating} aria-label="Nuova missione" className="max-w-3xl">
+            <CardTitle className="mb-5">Nuova missione</CardTitle>
+            {data.operations.length ? (
+              <MissionForm
+                operations={data.operations}
+                missions={missions}
+                eventsEnabled={data.eventsEnabled}
+                busy={busy || !data.actions}
+                onCreate={create}
+              />
+            ) : (
+              <Notice>
+                Nessuna operazione disponibile. Controlla i plugin installati e le operazioni consentite nelle impostazioni.
+              </Notice>
+            )}
+          </section>
+          <section>
+            <CardTitle>Attive</CardTitle>
+            {!live.length && (
+              <Empty title="Nessuna missione attiva" className="pt-3">
+                Scegli «Nuova missione» e indica che cosa fare e quale risultato deve dare ogni passo.
+              </Empty>
+            )}
+            <div className="divide-y">
               {live.map((mission) => (
-                <MissionCard
+                <Mission
                   key={mission.id}
                   mission={mission}
                   eventsEnabled={data.eventsEnabled}
@@ -158,38 +188,27 @@ export default function MissionPage({
                   onControl={(action) => void change(() => data.actions!.control(action, mission.id))}
                 />
               ))}
-              {past.length > 0 && <h2 className="pt-4 text-lg font-semibold">Risultati recenti</h2>}
-              {past.map((mission) => (
-                <MissionCard key={mission.id} mission={mission} eventsEnabled={data.eventsEnabled} listening={data.listening} />
-              ))}
+            </div>
+          </section>
+          {past.length > 0 && (
+            <section>
+              <CardTitle>Concluse</CardTitle>
+              <div className="divide-y">
+                {past.map((mission) => (
+                  <Mission key={mission.id} mission={mission} eventsEnabled={data.eventsEnabled} listening={data.listening} />
+                ))}
+              </div>
             </section>
-            <Card className="min-w-0">
-              <CardHeader className="p-4 sm:p-5">
-                <CardTitle>Nuova missione</CardTitle>
-                <CardDescription>Scegli cosa fare e quale risultato deve ottenere ogni passo.</CardDescription>
-              </CardHeader>
-              <CardContent className="p-4 sm:p-5">
-                {data.operations.length ? (
-                  <MissionForm
-                    operations={data.operations}
-                    missions={missions}
-                    eventsEnabled={data.eventsEnabled}
-                    busy={busy || !data.actions}
-                    onCreate={(plan) => change(() => data.actions!.create(plan))}
-                  />
-                ) : (
-                  <p className="text-sm text-muted-foreground">
-                    Nessuna operazione disponibile. Controlla i plugin installati e le operazioni consentite nelle impostazioni.
-                  </p>
-                )}
-              </CardContent>
-            </Card>
-          </div>
+          )}
         </div>
       )}
-      <details className="space-y-4">
-        <summary className="cursor-pointer text-sm font-medium">Impostazioni avanzate e tentativi</summary>
-        <ConfigurationEditor component={component} onSaveConfig={onSaveConfig} />
+      <details>
+        <summary className="w-fit rounded-md text-sm font-medium text-muted-foreground hover:text-foreground">
+          Impostazioni avanzate e tentativi
+        </summary>
+        <div className="mt-6 max-w-4xl">
+          <ConfigurationEditor component={component} onSaveConfig={onSaveConfig} />
+        </div>
       </details>
     </MicrofrontendFrame>
   );

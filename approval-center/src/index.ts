@@ -4,12 +4,15 @@ import type {
   ApprovalRequest,
   Database,
   EventBus,
+  HomeContext,
+  HomeContributor,
+  HomeItem,
   MainContext,
   MainContributor,
   MainSummary,
 } from "@plaios/core/domain";
 import { fingerprint } from "./fingerprint.js";
-import { describeRequest, needsApproval, parseIds } from "./policy.js";
+import { describeRequest, italianLabel, needsApproval, parseIds } from "./policy.js";
 import {
   ApprovalStore,
   type ApprovalItem,
@@ -46,7 +49,7 @@ class ApprovalError extends Error {
   }
 }
 
-export class ApprovalCenter implements ApprovalGate, MainContributor {
+export class ApprovalCenter implements ApprovalGate, MainContributor, HomeContributor {
   readonly #ownerId?: string;
   readonly #events?: EventBus;
   readonly #protected: ReadonlySet<string>;
@@ -134,6 +137,38 @@ export class ApprovalCenter implements ApprovalGate, MainContributor {
           : description,
       })),
     };
+  }
+
+  async homeItems({ userId }: HomeContext): Promise<HomeItem[]> {
+    if (!this.#ownerId || userId !== this.#ownerId) return [];
+
+    const pending = await this.#store.pending(userId);
+
+    return pending.map(({ id, capabilityId, expiresAt }) => {
+      const label = italianLabel(capabilityId);
+
+      return {
+        id,
+        kind: "todo",
+        title: `Approvare: ${label}`,
+        detail: "Un agente aspetta il tuo permesso.",
+        at: new Date(expiresAt).toISOString(),
+        choices: [
+          { id: "granted", label: "Approva", prompt: `Ho approvato la richiesta (${label}): riprova ora.` },
+          { id: "denied", label: "Rifiuta" },
+        ],
+      };
+    });
+  }
+
+  async settleHomeItem({ userId }: HomeContext, id: string, choice?: string): Promise<boolean> {
+    if (!this.#ownerId || userId !== this.#ownerId) return false;
+
+    if (choice !== "granted" && choice !== "denied") return false;
+
+    await this.#respond(userId, id, choice);
+
+    return true;
   }
 
   // The host authenticates the owner before serving data or invoking a bridge action.

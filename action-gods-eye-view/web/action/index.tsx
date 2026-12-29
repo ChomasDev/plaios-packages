@@ -2,10 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Badge,
+  Button,
+  CardDescription,
+  CardTitle,
   ConfigurationEditor,
+  Input,
   InstanceSummary,
   MicrofrontendFrame,
+  Notice,
+  Segmented,
   type MicrofrontendProps,
 } from "@plaios/microfrontend";
 
@@ -16,14 +21,23 @@ import type {
   GodsEyeViewOutput,
 } from "../../src/index.js";
 
-const QUICK_LAYERS: Array<{ value: GodsEyeViewLayer; label: string }> = [
-  { value: "cameras", label: "Cameras" },
-  { value: "flights", label: "Flights" },
-  { value: "vessels", label: "Vessels" },
-  { value: "satellites", label: "Satellites" },
-  { value: "traffic", label: "Traffic" },
-  { value: "all", label: "All signals" },
+type BridgeStatus = "loading" | "ready" | "working" | "error";
+
+const LAYERS: Array<{ value: GodsEyeViewLayer | ""; label: string }> = [
+  { value: "cameras", label: "Telecamere" },
+  { value: "flights", label: "Aerei" },
+  { value: "vessels", label: "Navi" },
+  { value: "satellites", label: "Satelliti" },
+  { value: "traffic", label: "Traffico" },
+  { value: "all", label: "Tutto" },
 ];
+
+const BRIDGE: Record<BridgeStatus, { label: string; dot: string }> = {
+  loading: { label: "Caricamento del globo", dot: "bg-input" },
+  ready: { label: "Pronto", dot: "bg-success" },
+  working: { label: "Sto spostando la vista", dot: "bg-warning" },
+  error: { label: "Il globo non ha eseguito il comando", dot: "bg-destructive" },
+};
 
 const MESSAGE_TYPE = "agent-os:gods-eye-view";
 
@@ -32,7 +46,7 @@ export default function GodsEyeViewAction({
   data,
   onSaveConfig,
 }: MicrofrontendProps<GodsEyeViewDashboard>) {
-  const [prompt, setPrompt] = useState("Show me all the cameras at Treviso");
+  const [prompt, setPrompt] = useState("");
   const [activeView, setActiveView] = useState<GodsEyeViewOutput | null>(
     data?.lastView ?? null,
   );
@@ -42,9 +56,7 @@ export default function GodsEyeViewAction({
   const [serverReady, setServerReady] = useState(data?.serverReady ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(data?.serverError ?? "");
-  const [bridgeStatus, setBridgeStatus] = useState<
-    "loading" | "ready" | "working" | "error"
-  >("loading");
+  const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus>("loading");
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const lastSequence = useRef(data?.lastView?.commandSequence ?? 0);
   const pending = useRef<GodsEyeViewCommandEnvelope[]>([]);
@@ -78,7 +90,7 @@ export default function GodsEyeViewAction({
       }
       setBridgeStatus(event.data.ok ? "ready" : "error");
       if (!event.data.ok)
-        setError(String(event.data.error || "The globe command failed."));
+        setError(String(event.data.error || "Il globo non ha eseguito il comando."));
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -166,154 +178,104 @@ export default function GodsEyeViewAction({
     }
   }
 
+  const canShowGlobe = serverReady && frameOrigin !== null;
+  const place = activeView?.location;
+
+  function showLayer(layer: GodsEyeViewLayer | "") {
+    if (!layer) return;
+
+    const { label } = LAYERS.find(({ value }) => value === layer) ?? { label: layer };
+    void ask(`Mostra ${label.toLowerCase()}${place ? ` a ${place}` : ""}`, layer);
+  }
+
   return (
     <MicrofrontendFrame
       component={component}
-      title="God's Eye View"
-      description="The complete live intelligence globe, bundled locally and controllable by PLAIOS."
+      title="Occhio di Dio"
+      description="Un globo in tempo reale con telecamere, aerei, navi e satelliti. Chiedi un luogo qui o in chat."
+      actions={canShowGlobe ? (
+        <Button variant="outline" onClick={() => window.open(frameUrl, "_blank", "noopener,noreferrer")}>Apri a tutta pagina</Button>
+      ) : null}
     >
-      <div className="gev-shell">
-        <section className="gev-console" aria-label="God's Eye View console">
-          <header className="gev-command-bar">
-            <div className="gev-identity">
-              <span className="gev-orbit-mark" aria-hidden="true">
-                <i />
-              </span>
-              <div>
-                <p>OCCHIO DI DIO</p>
-                <h2>{activeView?.location ?? "Live Earth"}</h2>
-              </div>
-            </div>
+      <div className="space-y-10">
+        <section aria-label="Globo" className="space-y-4">
+          {data && !data.mapboxReady ? (
+            <Notice tone="warning">Manca il token Mapbox, che serve a disegnare il globo. Aggiungilo nelle impostazioni qui sotto.</Notice>
+          ) : null}
+          {error ? <Notice tone="error">{error}</Notice> : null}
 
+          {data ? (
             <form
-              className="gev-ai-form"
+              className="flex gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 void ask();
               }}
             >
-              <span className="gev-ai-spark" aria-hidden="true">
-                ✦
-              </span>
-              <input
-                aria-label="Ask God's Eye View"
+              <Input
+                aria-label="Cosa vuoi vedere"
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
-                placeholder="Ask: show military flights over Venice…"
+                placeholder="Mostra le telecamere a Treviso"
               />
-              <button type="submit" disabled={busy}>
-                {busy ? "Working…" : "Run"}
-              </button>
+              <Button type="submit" className="h-10" disabled={busy || !prompt.trim()}>{busy ? "Ricerca…" : "Mostra"}</Button>
             </form>
-
-            <button
-              className="gev-open-button"
-              type="button"
-              disabled={!serverReady || !frameOrigin}
-              onClick={() =>
-                window.open(frameUrl, "_blank", "noopener,noreferrer")
-              }
-            >
-              Open on Mac
-            </button>
-          </header>
-
-          <nav className="gev-quick-rail" aria-label="Quick signal layers">
-            {QUICK_LAYERS.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                onClick={() =>
-                  void ask(
-                    `Show ${item.label.toLowerCase()}${activeView?.location ? ` at ${activeView.location}` : ""}`,
-                    item.value,
-                  )
-                }
-              >
-                {item.label}
-              </button>
-            ))}
-            <span className="gev-rail-spacer" />
-            <Badge variant={data?.mapboxReady ? "success" : "outline"}>
-              {data?.mapboxReady ? "Mapbox ready" : "Mapbox optional"}
-            </Badge>
-          </nav>
-
-          {error ? (
-            <div className="gev-notice gev-error" role="alert">
-              {error}
-            </div>
           ) : null}
-          {activeView?.coverageNotice ? (
-            <div className="gev-notice" role="status">
-              {activeView.coverageNotice}
-            </div>
-          ) : null}
+          {data ? <Segmented label="Cosa mostrare" value={activeView?.layer ?? ""} options={LAYERS} onChange={showLayer} /> : null}
+          {activeView?.coverageNotice ? <Notice role="status">{activeView.coverageNotice}</Notice> : null}
 
-          <div className="gev-webview-wrap">
-            {serverReady && frameOrigin && (
+          {canShowGlobe ? (
+            <>
               <iframe
                 ref={iframeRef}
                 key={frameUrl}
-                className="gev-webview"
+                className="block h-[clamp(26rem,68vh,56rem)] w-full rounded-2xl border bg-muted"
                 src={frameUrl}
-                title="God's Eye View live globe"
+                title="Globo in tempo reale"
                 allow="microphone; camera; geolocation; clipboard-write; fullscreen"
                 onLoad={() => {
                   setBridgeStatus("ready");
                   flushCommands();
                 }}
               />
-            )}
-          </div>
-
-          <footer className="gev-status-strip">
-            <span
-              className={`gev-live-dot gev-state-${bridgeStatus}`}
-              aria-hidden="true"
-            />
-            <span>{bridgeLabel(bridgeStatus)}</span>
-            <span className="gev-status-separator" />
-            <span>
-              {activeView?.layer
-                ? `${activeView.layer} active`
-                : "Globe online"}
-            </span>
-            {activeView?.coordinates ? (
-              <code>
-                {activeView.coordinates.latitude.toFixed(4)},{" "}
-                {activeView.coordinates.longitude.toFixed(4)}
-              </code>
-            ) : null}
-            <span className="gev-status-spacer" />
-            <span>Upstream MIT · Bilawal Sidhu</span>
-          </footer>
-        </section>
-
-        <details className="gev-settings">
-          <summary>Action settings and connection details</summary>
-          <div className="gev-settings-grid">
-            <div className="gev-settings-copy">
-              <p>
-                The complete upstream source, live-feed middleware, voice tools,
-                scenes, and assets are vendored inside this action.
+              <p role="status" className="flex flex-wrap items-center gap-x-2.5 text-sm text-muted-foreground">
+                <span aria-hidden="true" className={`size-2 rounded-full ${BRIDGE[bridgeStatus].dot}`} />
+                {BRIDGE[bridgeStatus].label}
+                {place ? <span className="min-w-0 [overflow-wrap:anywhere]">{place}</span> : null}
+                {activeView?.coordinates ? (
+                  <span>
+                    {activeView.coordinates.latitude.toFixed(4)}, {activeView.coordinates.longitude.toFixed(4)}
+                  </span>
+                ) : null}
               </p>
-              <p>
-                The phrase{" "}
-                <strong>“{data?.protocolTrigger ?? "occhio di dio"}”</strong> is
-                stored as procedural memory.
-              </p>
-              <a href={data?.repositoryUrl} target="_blank" rel="noreferrer">
-                Original repository and data-source notes
-              </a>
+            </>
+          ) : (
+            <div className="space-y-1">
+              <CardTitle className="flex items-center gap-2.5">
+                <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${data ? "bg-warning" : "bg-input"}`} />
+                {data ? "Il globo non è ancora partito" : "Non attivo"}
+              </CardTitle>
+              <CardDescription>
+                {data
+                  ? "Compare qui appena il suo server locale è pronto."
+                  : "Aggiungi un token pubblico Mapbox nelle impostazioni, poi attiva il plugin."}
+              </CardDescription>
             </div>
-            <ConfigurationEditor
-              component={component}
-              onSaveConfig={onSaveConfig}
-            />
-            <InstanceSummary component={component} />
-          </div>
-        </details>
+          )}
+        </section>
+        <ConfigurationEditor component={component} onSaveConfig={onSaveConfig} />
+        <div className="space-y-4">
+          <p className="max-w-[65ch] text-sm leading-6 text-muted-foreground">
+            In chat basta dire “{data?.protocolTrigger ?? "occhio di dio"}”. Il globo è{" "}
+            {data ? (
+              <a href={data.repositoryUrl} target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-4">
+                God’s Eye View
+              </a>
+            ) : "God’s Eye View"}{" "}
+            di Bilawal Sidhu, con licenza MIT.
+          </p>
+          <InstanceSummary component={component} />
+        </div>
       </div>
     </MicrofrontendFrame>
   );
@@ -329,13 +291,4 @@ function embeddedUrl(value?: string): string {
   } catch {
     return value;
   }
-}
-
-function bridgeLabel(
-  status: "loading" | "ready" | "working" | "error",
-): string {
-  if (status === "loading") return "Loading local globe";
-  if (status === "working") return "Executing AI command";
-  if (status === "error") return "Bridge needs attention";
-  return "AI bridge connected";
 }

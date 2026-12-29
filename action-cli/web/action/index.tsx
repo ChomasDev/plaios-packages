@@ -1,15 +1,85 @@
 "use client";
 
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, ConfigurationEditor, InstanceSummary, MicrofrontendFrame, type MicrofrontendProps } from "@plaios/microfrontend";
+import {
+  CardDescription,
+  CardTitle,
+  ConfigurationEditor,
+  Facts,
+  InstanceSummary,
+  MicrofrontendFrame,
+  type MicrofrontendProps,
+} from "@plaios/microfrontend";
 
-interface CliData { cwd: string; mode: "full" | "read-only" | "allowlist"; allowedCommands: string[]; timeoutMs: number; maxOutputBytes: number; shell: boolean; secretEnvironmentForwarded: boolean; }
+interface CliData {
+  cwd: string;
+  mode: "full" | "read-only" | "allowlist";
+  allowedCommands: string[];
+  timeoutMs: number;
+  maxOutputBytes: number;
+  shell: boolean;
+  secretEnvironmentForwarded: boolean;
+}
+
+const MODES: Record<CliData["mode"], { title: string; text: string; dot: string }> = {
+  full: {
+    title: "Qualsiasi comando",
+    text: "PLAIOS può anche modificare il server. Se non ti serve, passa a allowlist o read-only nelle impostazioni.",
+    dot: "bg-warning",
+  },
+  "read-only": {
+    title: "Solo lettura",
+    text: "PLAIOS può guardare file, pacchetti e processi in qualsiasi cartella, senza cambiare nulla.",
+    dot: "bg-success",
+  },
+  allowlist: {
+    title: "Solo i comandi consentiti",
+    text: "PLAIOS usa i comandi della lista, solo dentro la cartella di lavoro.",
+    dot: "bg-success",
+  },
+};
+
+const INACTIVE = {
+  title: "Non attivo",
+  text: "Attiva il plugin per far eseguire comandi a PLAIOS. All’inizio può usare solo quelli della lista consentita.",
+  dot: "bg-input",
+};
 
 export default function CliAction({ component, data, onSaveConfig }: MicrofrontendProps<CliData>) {
-  return <MicrofrontendFrame component={component} title="CLI" description="Run commands on the server: any command (full), inspection only (read-only) or a fixed list inside the workspace (allowlist). Secrets are never forwarded.">
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
-      <ConfigurationEditor component={component} onSaveConfig={onSaveConfig} />
-      <div className="space-y-5"><Card><CardHeader><div className="flex items-center justify-between gap-3"><CardTitle>Execution policy</CardTitle><Badge variant={data ? "success" : "outline"}>{data ? "Ready" : "Unavailable"}</Badge></div><CardDescription>Effective runtime boundaries.</CardDescription></CardHeader><CardContent className="space-y-3 text-sm"><Metric label="Mode" value={data?.mode ?? "—"} /><Metric label="Secrets forwarded" value={data?.secretEnvironmentForwarded ? "Yes" : "No"} /><Metric label="Timeout" value={`${data?.timeoutMs ?? 30000} ms`} /><Metric label="Output limit" value={`${data?.maxOutputBytes ?? 32768} bytes`} /><Metric label="Workspace" value={data?.cwd ?? "Not resolved"} /></CardContent></Card>{data?.allowedCommands.length ? <Card><CardHeader><CardTitle>Allowed commands</CardTitle></CardHeader><CardContent className="flex flex-wrap gap-2">{data.allowedCommands.map((command) => <Badge key={command} variant="outline">{command}</Badge>)}</CardContent></Card> : null}<InstanceSummary component={component} /></div>
-    </div>
-  </MicrofrontendFrame>;
+  const { title, text, dot } = data ? MODES[data.mode] : INACTIVE;
+
+  return (
+    <MicrofrontendFrame
+      component={component}
+      title="Comandi sul server"
+      description="PLAIOS esegue comandi sul server entro i limiti che scegli."
+    >
+      <div className="space-y-10">
+        <section className="grid gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+          <div className="space-y-1">
+            <CardTitle className="flex items-center gap-2.5">
+              <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${dot}`} />
+              {title}
+            </CardTitle>
+            <CardDescription>{text}</CardDescription>
+          </div>
+          {data ? (
+            <Facts
+              items={[
+                ...(data.allowedCommands.length ? [{
+                  label: "Comandi",
+                  value: <code className="font-mono text-[13px] font-normal">{data.allowedCommands.join(", ")}</code>,
+                }] : []),
+                { label: "Cartella", value: <code className="font-mono text-[13px] font-normal">{data.cwd}</code> },
+                { label: "Tempo massimo", value: `${(data.timeoutMs / 1_000).toLocaleString("it-IT")} secondi` },
+                { label: "Testo restituito", value: `Fino a ${Math.round(data.maxOutputBytes / 1_024)} KB` },
+                { label: "Chiavi e password", value: data.secretEnvironmentForwarded ? "Passate ai comandi" : "Mai passate ai comandi" },
+              ]}
+            />
+          ) : null}
+        </section>
+        <ConfigurationEditor component={component} onSaveConfig={onSaveConfig} />
+        <InstanceSummary component={component} />
+      </div>
+    </MicrofrontendFrame>
+  );
 }
-function Metric({ label, value }: { label: string; value: string }) { return <div className="flex items-start justify-between gap-4"><span className="text-muted-foreground">{label}</span><span className="max-w-52 break-all text-right font-mono text-xs">{value}</span></div>; }

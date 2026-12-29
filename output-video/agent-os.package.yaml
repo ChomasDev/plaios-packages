@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: output-video
-name: output-video
-version: 0.1.0
+name: Schermi
+version: 0.1.1
 description: Show temporary visual answers on a paired screen alongside a primary reply
 interfaces:
   - id: output-video.output

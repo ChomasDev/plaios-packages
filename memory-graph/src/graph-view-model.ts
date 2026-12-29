@@ -118,9 +118,27 @@ const TYPE_COLORS: Record<string, string> = {
   skill: "#22c55e",
   place: "#eab308",
   organization: "#ec4899",
-  document: "#f8fafc",
+  document: "#65a30d",
   protocol: "#14b8a6",
 };
+
+/** Singular and plural names for the types the agent writes. */
+const TYPE_NAMES: Record<string, readonly [string, string]> = {
+  memory: ["Ricordo", "Ricordi"],
+  people: ["Persona", "Persone"],
+  project: ["Progetto", "Progetti"],
+  event: ["Evento", "Eventi"],
+  topic: ["Argomento", "Argomenti"],
+  skill: ["Competenza", "Competenze"],
+  place: ["Luogo", "Luoghi"],
+  organization: ["Organizzazione", "Organizzazioni"],
+  document: ["Documento", "Documenti"],
+  protocol: ["Procedura", "Procedure"],
+};
+
+export function typeName(type: string, count = 1): string {
+  return TYPE_NAMES[type]?.[count === 1 ? 0 : 1] ?? type.charAt(0).toUpperCase() + type.slice(1);
+}
 
 export function buildGraph(
   nodes: readonly GraphNodeDto[],
@@ -179,18 +197,31 @@ export function buildThreeGraphData(
   };
 }
 
-function searchableFor(node: GraphNodeDto): string {
+export function searchableFor(node: GraphNodeDto): string {
   return `${node.label} ${node.type} ${node.id} ${node.addedMemoryDate ?? ""} ${node.factDate ?? ""}`.toLowerCase();
 }
 
-function colorFor(type: string): string {
+export function colorFor(type: string): string {
   if (TYPE_COLORS[type]) return TYPE_COLORS[type];
   let hash = 0;
   for (const character of type) {
     hash = (hash * 31 + character.charCodeAt(0)) | 0;
   }
   const hue = Math.abs(hash) % 360;
-  return `hsl(${hue} 70% 55%)`;
+
+  return hueToHex(hue);
+}
+
+/** Saturation 70%, lightness 55%. Hex, because the 2D renderer paints any other notation black. */
+function hueToHex(hue: number): string {
+  const channel = (offset: number) => {
+    const position = (offset + hue / 30) % 12;
+    const value = 0.55 - 0.315 * Math.max(-1, Math.min(position - 3, 9 - position, 1));
+
+    return Math.round(value * 255).toString(16).padStart(2, "0");
+  };
+
+  return `#${channel(0)}${channel(8)}${channel(4)}`;
 }
 
 function sizeFor(node: GraphNodeDto): number {

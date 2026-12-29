@@ -4,6 +4,9 @@ import type {
   CapabilityResult,
   DatabaseRecord,
   DatabaseStructure,
+  HomeContext,
+  HomeContributor,
+  HomeItem,
   MainContext,
   MainContributor,
   MainSummary,
@@ -36,6 +39,7 @@ interface ContactRow extends DatabaseRecord {
   contact: Contact;
 }
 
+const day = 24 * 60 * 60 * 1_000;
 const structure: DatabaseStructure = {
   tables: {
     contacts: {
@@ -65,7 +69,7 @@ function checkSignal(signal?: AbortSignal) {
 
 type Change = ReturnType<typeof change>;
 
-export class PersonalCrmCapability implements Capability<PersonalCrmInput, PersonalCrmOutput>, MainContributor {
+export class PersonalCrmCapability implements Capability<PersonalCrmInput, PersonalCrmOutput>, MainContributor, HomeContributor {
   readonly manifest = manifest;
   private ready?: Promise<void>;
   private readonly pending = new Map<string, Promise<Change>>();
@@ -176,6 +180,39 @@ export class PersonalCrmCapability implements Capability<PersonalCrmInput, Perso
         status: item.overdue ? overdueLabel : it ? "In programma" : "Upcoming",
       })),
     };
+  }
+
+  /** What is due by tomorrow waits for the owner; the rest of the week is only a reminder. */
+  async homeItems({ userId, signal }: HomeContext): Promise<HomeItem[]> {
+    if (!identified(userId) || signal?.aborted || userId !== this.options.ownerId) return [];
+
+    return priorities(await this.all(userId)).map((item) => {
+      const soon = Date.parse(item.dueAt) <= Date.now() + day;
+      const mine = item.responsible === "me";
+
+      return {
+        id: item.followUpId,
+        kind: soon ? "todo" : "scheduled",
+        title: mine ? `Risentire ${item.name}` : `${item.name} deve risponderti`,
+        detail: item.note,
+        at: item.dueAt,
+        prompt: `Aiutami con ${item.name}: ${item.note}. Prepara una bozza di messaggio, senza inviarla.`,
+      };
+    });
+  }
+
+  async settleHomeItem({ userId }: HomeContext, id: string): Promise<boolean> {
+    if (!identified(userId) || userId !== this.options.ownerId) return false;
+
+    const item = priorities(await this.all(userId)).find(({ followUpId }) => followUpId === id);
+    if (!item) return false;
+
+    const result = await this.execute(
+      { action: "complete", contactId: item.contactId, followUpId: id },
+      { userId, runId: "home", callId: "complete", startedAt: new Date() },
+    );
+
+    return result.success;
   }
 
   async microfrontendData(): Promise<CrmDashboard> {

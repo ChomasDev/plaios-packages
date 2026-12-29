@@ -1,6 +1,6 @@
 {
   "name": "@plaios/remote-client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Shared SSH client for PLAIOS remote computer actions",
   "private": false,
   "type": "module",

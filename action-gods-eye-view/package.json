@@ -1,6 +1,6 @@
 {
   "name": "@plaios/action-gods-eye-view",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "A native Mapbox 3D globe for PLAIOS with AI control and progressive geospatial layers",
   "keywords": [
     "plaios",

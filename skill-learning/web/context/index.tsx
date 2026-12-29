@@ -2,14 +2,12 @@
 
 import { useState } from "react";
 import {
-  Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
   CardTitle,
+  Empty,
   MicrofrontendFrame,
+  Notice,
+  cn,
   type MicrofrontendProps,
 } from "@plaios/microfrontend";
 import type { ReviewedSkill, SkillRevision, SkillsData } from "../../src/contracts.js";
@@ -18,8 +16,8 @@ import { instruction } from "./instruction.js";
 type Actions = NonNullable<SkillsData["actions"]>;
 type Operation = (actions: Actions) => Promise<SkillsData>;
 
-const date = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeStyle: "short" });
-const number = new Intl.NumberFormat("it-IT");
+const date = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium" });
+const number = new Intl.NumberFormat("it-IT", { maximumFractionDigits: 1 });
 const percentage = new Intl.NumberFormat("it-IT", { style: "percent" });
 const failures = {
   timeout: "tempo scaduto",
@@ -51,144 +49,160 @@ export default function SkillsPage({ component, data }: MicrofrontendProps<Skill
 
   const skills = snapshot?.configured ? snapshot.skills : [];
   const pending = skills.filter((skill) => skill.pending !== null);
-  const active = skills.filter((skill) => skill.active !== null);
-  const sorted = [...pending, ...skills.filter((skill) => skill.pending === null)];
+  const active = skills.filter((skill) => skill.pending === null && skill.active !== null);
+  const inactive = skills.filter((skill) => skill.pending === null && skill.active === null);
   const disabled = busy || !data?.actions || !snapshot?.configured;
 
   return (
     <MicrofrontendFrame
       component={component}
       title="Procedure apprese"
-      description="Valuta le procedure apprese dalle attività ricorrenti e dalle tue correzioni. Solo le versioni approvate guidano le risposte. L’uso degli strumenti richiede sempre le autorizzazioni previste."
+      description="Quello che l’agente ha imparato dalle attività ripetute e dalle tue correzioni. Usa solo le versioni che approvi."
+      actions={skills.length > 0 && (
+        <Button variant="ghost" disabled={disabled} onClick={() => run((api) => api.refresh())}>
+          {busy ? "Attendi…" : "Aggiorna"}
+        </Button>
+      )}
     >
-      <div className="skill-library" aria-busy={busy}>
-        {snapshot?.configured && (
-          <div className="skill-toolbar">
-            <h2 className="text-lg font-medium" aria-live="polite">
-              Da valutare {number.format(pending.length)} · Attive {number.format(active.length)}
-            </h2>
-            <Button variant="outline" disabled={disabled} onClick={() => run((api) => api.refresh())}>
-              {busy ? "Aggiornamento…" : "Aggiorna"}
-            </Button>
-          </div>
-        )}
-        {skills.length > 0 && !pending.length && (
-          <p role="status" className="text-sm text-muted-foreground">Nessuna nuova versione da valutare.</p>
-        )}
-        {error && <p role="alert" className="text-destructive">{error}</p>}
-        {!snapshot?.configured ? (
-          <p role="status">
-            {snapshot?.configured === false
-              ? "Imposta AGENT_OS_USER_ID sul server per esaminare le tue procedure."
-              : "Caricamento delle procedure…"}
-          </p>
-        ) : !skills.length ? (
-          <Card>
-            <CardHeader>
-              <CardTitle>Nessuna proposta da valutare</CardTitle>
-              <CardDescription>
-                Quando la stessa procedura riesce due volte o correggi un’attività in più passaggi,
-                qui troverai una proposta da approvare o scartare.
-              </CardDescription>
-            </CardHeader>
-          </Card>
-        ) : sorted.map((skill) => (
-          <Card key={skill.id}>
-            <CardHeader>
-              <div className="skill-toolbar">
-                <CardTitle className="break-all">{skill.steps.join(" → ")}</CardTitle>
-                <div className="skill-actions">
-                  {skill.pending && <Badge>Da valutare · v{skill.pending}</Badge>}
-                  {skill.active && <Badge variant="success">Attiva · v{skill.active}</Badge>}
-                  {!skill.pending && !skill.active && <Badge variant="outline">Inattiva</Badge>}
-                </div>
-              </div>
-              <CardDescription>
-                Esecuzioni riuscite {number.format(skill.successful)} su {number.format(skill.observed)}
-                {skill.successRate !== null && " (" + percentage.format(skill.successRate) + ")"}
-                {skill.meanDurationMs !== null && " · Tempo medio degli strumenti " + number.format(skill.meanDurationMs) + " ms"}
-                {skill.lastFailure && " · Ultimo errore – " + failures[skill.lastFailure]}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {[...skill.revisions].reverse().map((revision) => (
-                <Revision
-                  key={revision.version}
-                  skill={skill}
-                  revision={revision}
-                  disabled={disabled}
-                  run={run}
-                />
-              ))}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
+      {error && <Notice tone="error">{error}</Notice>}
+      {!snapshot?.configured ? (
+        <Notice role="status">
+          {snapshot?.configured === false
+            ? "Imposta AGENT_OS_USER_ID sul server per esaminare le tue procedure."
+            : "Caricamento delle procedure…"}
+        </Notice>
+      ) : !skills.length ? (
+        <Empty title="Ancora nessuna procedura">
+          Quando una sequenza di passaggi riesce due volte, o correggi un’attività, la trovi qui da approvare o scartare.
+        </Empty>
+      ) : (
+        <div className="max-w-4xl space-y-12 [overflow-wrap:anywhere]" aria-busy={busy}>
+          <Group title="Da valutare" skills={pending} disabled={disabled} run={run} />
+          <Group title="Attive" skills={active} disabled={disabled} run={run} />
+          <Group title="Non attive" skills={inactive} disabled={disabled} run={run} />
+        </div>
+      )}
     </MicrofrontendFrame>
   );
 }
 
-function Revision({ skill, revision, disabled, run }: {
-  skill: ReviewedSkill;
-  revision: SkillRevision;
+interface GroupProps {
+  title: string;
+  skills: ReviewedSkill[];
   disabled: boolean;
   run(operation: Operation): Promise<void>;
+}
+
+function Group({ title, skills, disabled, run }: GroupProps) {
+  if (!skills.length) return null;
+
+  return (
+    <section>
+      <CardTitle>{title}</CardTitle>
+      <div className="divide-y">
+        {skills.map((skill) => <Skill key={skill.id} skill={skill} disabled={disabled} run={run} />)}
+      </div>
+    </section>
+  );
+}
+
+function Skill({ skill, disabled, run }: Omit<GroupProps, "title" | "skills"> & { skill: ReviewedSkill }) {
+  const isCurrent = ({ version }: SkillRevision) => version === skill.pending || version === skill.active;
+  const revisions = [...skill.revisions].reverse();
+  const current = revisions.filter(isCurrent);
+  const previous = revisions.filter((revision) => !isCurrent(revision));
+  // A paused skill has nothing current, so its latest version stays in view.
+  const shown = current.length ? current : previous.splice(0, 1);
+  const show = (revision: SkillRevision) => (
+    <Revision key={revision.version} skill={skill} revision={revision} disabled={disabled} run={run} />
+  );
+
+  return (
+    <article className="space-y-5 py-6">
+      <div>
+        <h3 className="font-mono text-sm leading-6 font-medium">{skill.steps.join(" → ")}</h3>
+        <p className="text-sm leading-6 text-muted-foreground">
+          Riuscita {number.format(skill.successful)} volte su {number.format(skill.observed)}
+          {skill.successRate !== null && " (" + percentage.format(skill.successRate) + ")"}
+          {skill.meanDurationMs !== null && ", in media in " + number.format(skill.meanDurationMs / 1_000) + " s"}
+          {skill.lastFailure && ". Ultimo errore: " + failures[skill.lastFailure]}
+        </p>
+      </div>
+      {shown.map(show)}
+      {previous.length > 0 && (
+        <details>
+          <summary className="w-fit rounded-md text-sm font-medium text-muted-foreground hover:text-foreground">Versioni precedenti</summary>
+          <div className="space-y-6 pt-4">{previous.map(show)}</div>
+        </details>
+      )}
+    </article>
+  );
+}
+
+function Revision({ skill, revision, disabled, run }: Omit<GroupProps, "title" | "skills"> & {
+  skill: ReviewedSkill;
+  revision: SkillRevision;
 }) {
   const { id, active, pending } = skill;
   const { version, approvedAt, dismissedAt, helpful, unhelpful, attempts, successes } = revision;
   const current = active === version;
   const proposal = pending === version;
   const canRollback = approvedAt && active !== null && version < active;
-  const state = revision.supersededAt ? "Superata"
-    : dismissedAt ? "Scartata" : current ? "Attiva" : proposal ? "Proposta" : "Approvata";
+  const state = revision.supersededAt ? "superata"
+    : dismissedAt ? "scartata" : current ? "attiva" : proposal ? "da valutare" : "approvata";
 
   return (
-    <section className="skill-revision" aria-label={"Versione " + version}>
-      <h3 className="font-medium">
-        v{version} · {state} · {revision.reason === "correction" ? "Correzione dell’utente" : "Procedura ripetuta"}
-      </h3>
-      <ol className="ml-5 list-decimal space-y-1">
+    <section className="space-y-3" aria-label={"Versione " + version}>
+      <p className="text-sm leading-6 text-muted-foreground">
+        <span className={cn("font-medium text-foreground", current && "text-success", proposal && "text-warning")}>
+          Versione {version}, {state}
+        </span>
+        {" · "}{revision.reason === "correction" ? "da una tua correzione" : "da una procedura ripetuta"}
+        {" · "}<time dateTime={revision.createdAt}>{date.format(new Date(revision.createdAt))}</time>
+      </p>
+      <ol className="ml-5 max-w-[65ch] list-decimal space-y-1 text-[15px] leading-6 marker:text-muted-foreground marker:[font-variant-numeric:normal]">
         {revision.instructions.map((step) => <li key={step}>{instruction(step, skill.steps)}</li>)}
       </ol>
-      <p className="text-xs text-muted-foreground">
-        <time dateTime={revision.createdAt}>{date.format(new Date(revision.createdAt))}</time>
-        {approvedAt && (attempts
-          ? " · Dopo il suggerimento, esecuzioni riuscite " + number.format(successes) + " su " + number.format(attempts)
-          : " · Nessuna esecuzione dopo il suggerimento")}
-        {approvedAt && " · Voti positivi " + number.format(helpful) + " · Voti negativi " + number.format(unhelpful)}
-      </p>
-      <div className="skill-actions">
+      {approvedAt && (
+        <p className="text-sm leading-6 text-muted-foreground">
+          {attempts
+            ? "Da quando è attiva è riuscita " + number.format(successes) + " volte su " + number.format(attempts)
+            : "Non ancora usata"}
+          {(helpful > 0 || unhelpful > 0) && `. Per te utile ${number.format(helpful)} volte, non utile ${number.format(unhelpful)}`}.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2 empty:hidden">
         {proposal && (
           <>
-            <Button disabled={disabled} onClick={() => run((api) => api.approve(id, version))}>
-              Approva e attiva v{version}
+            <Button size="sm" disabled={disabled} onClick={() => run((api) => api.approve(id, version))}>
+              Approva e attiva
             </Button>
-            <Button variant="outline" disabled={disabled} onClick={() => run((api) => api.dismiss(id, version))}>
+            <Button size="sm" variant="ghost" disabled={disabled} onClick={() => run((api) => api.dismiss(id, version))}>
               Scarta
             </Button>
           </>
         )}
         {current && (
           <>
-            <Button variant="outline" disabled={disabled} onClick={() => run((api) => api.pause(id, version))}>
-              Metti in pausa
-            </Button>
-            <Button variant="secondary" disabled={disabled} onClick={() => run((api) => api.feedback(id, version, true))}>
+            <Button size="sm" variant="outline" disabled={disabled} onClick={() => run((api) => api.feedback(id, version, true))}>
               Utile
             </Button>
-            <Button variant="secondary" disabled={disabled} onClick={() => run((api) => api.feedback(id, version, false))}>
+            <Button size="sm" variant="outline" disabled={disabled} onClick={() => run((api) => api.feedback(id, version, false))}>
               Non utile
+            </Button>
+            <Button size="sm" variant="ghost" disabled={disabled} onClick={() => run((api) => api.pause(id, version))}>
+              Metti in pausa
             </Button>
           </>
         )}
         {approvedAt && active === null && (
-          <Button variant="outline" disabled={disabled} onClick={() => run((api) => api.approve(id, version))}>
-            Riattiva v{version}
+          <Button size="sm" variant="outline" disabled={disabled} onClick={() => run((api) => api.approve(id, version))}>
+            Riattiva la versione {version}
           </Button>
         )}
         {canRollback && (
-          <Button variant="outline" disabled={disabled} onClick={() => run((api) => api.rollback(id, version, active))}>
-            Ripristina v{version}
+          <Button size="sm" variant="outline" disabled={disabled} onClick={() => run((api) => api.rollback(id, version, active))}>
+            Torna alla versione {version}
           </Button>
         )}
       </div>

@@ -3,6 +3,9 @@ import type {
   Capability,
   CapabilityExecutionContext,
   CapabilityResult,
+  HomeContext,
+  HomeContributor,
+  HomeItem,
   InputInterface,
   InputListener,
   MainContext,
@@ -14,6 +17,7 @@ import type {
   MissionInput,
   MissionOptions,
   MissionOutput,
+  MissionStatus,
   MissionView,
 } from "./contracts.js";
 import { documentation, manifest } from "./manifest.js";
@@ -30,6 +34,15 @@ export type {
   MissionStep,
   MissionView,
 } from "./contracts.js";
+
+const newsAge = 3 * 24 * 60 * 60 * 1_000;
+/** Approvals already reach the home from the approval center. */
+const outcomes: Partial<Record<MissionStatus, string>> = {
+  verified: "Missione completata",
+  failed: "Missione non riuscita",
+  uncertain: "Esito da verificare",
+  expired: "Missione scaduta",
+};
 
 const interactive = new Set(["telegram", "web", "web-chat", "chat", "cli", "desktop", "voice-live", "openrouter-api"]);
 
@@ -62,7 +75,8 @@ function italianMissionDetail({ status, detail }: MissionView) {
 export class MissionControl implements
   InputInterface,
   Capability<MissionInput, MissionOutput>,
-  MainContributor {
+  MainContributor,
+  HomeContributor {
   readonly channel = "missions";
   readonly manifest = manifest;
   private readonly store: MissionStore;
@@ -229,6 +243,28 @@ export class MissionControl implements
         status: mission.status,
       })),
     };
+  }
+
+  async homeItems({ userId, signal }: HomeContext): Promise<HomeItem[]> {
+    if (!identified(userId) || userId !== this.options.ownerId || signal?.aborted) return [];
+
+    const missions = await this.store.serial(() => this.store.recent(userId));
+
+    return missions.flatMap((mission) => {
+      const outcome = outcomes[mission.status];
+      if (!outcome || Date.now() - Date.parse(mission.updatedAt) > newsAge) return [];
+
+      return [{
+        id: `${mission.id}-${mission.status}`,
+        kind: "news" as const,
+        title: `${outcome}: ${mission.goal}`.slice(0, 500),
+        detail: italianMissionDetail(mission),
+        at: mission.updatedAt,
+        ...(mission.status === "verified" ? {} : {
+          prompt: `La missione "${mission.goal}" non è andata a buon fine. Controlla cosa è successo e proponimi come procedere.`.slice(0, 4_000),
+        }),
+      }];
+    });
   }
 
   async microfrontendData(): Promise<Dashboard> {

@@ -13,14 +13,22 @@ export function isActive(entity: HomeAssistantEntity): boolean {
   return !["off", "closed", "locked", "unavailable", "unknown", "idle", "standby"].includes(entity.state);
 }
 
+const relative = new Intl.RelativeTimeFormat("it-IT", { numeric: "auto" });
+
 export function relativeTime(value?: string): string {
   if (!value) return "";
+
   const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1000));
-  if (seconds < 10) return "now";
-  if (seconds < 60) return `${seconds}s ago`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86_400)}d ago`;
+
+  if (seconds < 10) return "adesso";
+
+  if (seconds < 60) return relative.format(-seconds, "second");
+
+  if (seconds < 3600) return relative.format(-Math.floor(seconds / 60), "minute");
+
+  if (seconds < 86_400) return relative.format(-Math.floor(seconds / 3600), "hour");
+
+  return relative.format(-Math.floor(seconds / 86_400), "day");
 }
 
 export function message(reason: unknown): string {

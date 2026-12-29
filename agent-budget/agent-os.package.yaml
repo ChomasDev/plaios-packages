@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: agent-budget
-name: Agent Budget
-version: 0.1.0
+name: Consumi e costi
+version: 0.1.1
 description: Private usage, cost estimates and plugin performance from runtime events
 interfaces:
   - id: agent-budget.action

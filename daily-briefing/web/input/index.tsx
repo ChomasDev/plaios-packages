@@ -1,7 +1,16 @@
 "use client";
 
-import { Button, Input, MicrofrontendFrame, type MicrofrontendProps } from "@plaios/microfrontend";
-import { useState } from "react";
+import {
+  Button,
+  CardTitle,
+  Empty,
+  Input,
+  MicrofrontendFrame,
+  Notice,
+  Switch,
+  type MicrofrontendProps,
+} from "@plaios/microfrontend";
+import { useState, type ReactNode } from "react";
 import type { BriefingData, BriefingSettings, BriefingSnapshot } from "../../src/index.js";
 
 const results = {
@@ -11,13 +20,14 @@ const results = {
   failed: "Invio non riuscito o non confermato",
   saved: "Salvato in privato",
 };
-const statusLabels = {
-  attention: "Da verificare",
-  busy: "In corso",
-  ok: "Aggiornamento",
-  idle: "Nessuna attività",
-};
+const pageDescription = "Le priorità delle fonti che scegli. «Genera ora» aggiorna il riepilogo senza inviare notifiche.";
 
+const shortTime = new Intl.DateTimeFormat("it-IT", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
 const calendarDate = new Intl.DateTimeFormat("it-IT", { dateStyle: "long", timeZone: "UTC" });
 const errors = new Map([
   ["Main summaries are unavailable. Refresh to try again.", "Fonti di Main non disponibili. Ricarica la pagina per riprovare."],
@@ -32,36 +42,41 @@ function errorMessage(message: string) {
   return errors.get(message) ?? "Impossibile aggiornare il riepilogo. Riprova tra poco.";
 }
 
+/** Sources write their times as ISO text, so show them as the reader's local time. */
+function readable(detail: string) {
+  return detail.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (iso) => shortTime.format(new Date(iso)));
+}
+
 export default function BriefingPage({ component, data }: MicrofrontendProps<BriefingData>) {
+  if (data?.configured && data.snapshot) {
+    return <Reader key={component.instanceId} component={component} data={data} initial={data.snapshot} />;
+  }
+
   return (
-    <MicrofrontendFrame
-      component={component}
-      title="Riepilogo giornaliero"
-      description="Controlla le priorità delle fonti selezionate. “Genera ora” salva un riepilogo privato senza inviare notifiche."
-    >
-      {!data ? <p role="status">Caricamento del riepilogo…</p> : !data.configured || !data.snapshot ? (
-        <p>Imposta AGENT_OS_USER_ID sul server per attivare il tuo riepilogo privato.</p>
-      ) : (
-        <Reader key={component.instanceId} data={data} initial={data.snapshot} />
-      )}
+    <MicrofrontendFrame component={component} title="Riepilogo giornaliero" description={pageDescription}>
+      {data
+        ? <Empty title="Manca il proprietario">Imposta AGENT_OS_USER_ID sul server per attivare il tuo riepilogo privato.</Empty>
+        : <Notice role="status">Caricamento del riepilogo…</Notice>}
     </MicrofrontendFrame>
   );
 }
 
-function Reader({ data, initial }: { data: BriefingData; initial: BriefingSnapshot }) {
+type Operation = "generate" | "save" | "refresh";
+
+function Reader({ component, data, initial }: Pick<MicrofrontendProps, "component"> & {
+  data: BriefingData;
+  initial: BriefingSnapshot;
+}) {
   const [result, setResult] = useState<{ from: BriefingSnapshot; value: BriefingSnapshot }>();
   const snapshot = result?.from === initial ? result.value : initial;
-  const [busy, setBusy] = useState<"generate" | "save" | "refresh">();
+  const [busy, setBusy] = useState<Operation>();
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const { latest, settings, lastCheck } = snapshot;
   const { actions, sources } = data;
   const disabled = Boolean(busy || !actions);
 
-  async function update(
-    action: "generate" | "save" | "refresh",
-    apply: () => Promise<BriefingSnapshot>,
-  ) {
+  async function update(action: Operation, apply: () => Promise<BriefingSnapshot>) {
     if (disabled) return;
 
     setBusy(action);
@@ -80,95 +95,121 @@ function Reader({ data, initial }: { data: BriefingData; initial: BriefingSnapsh
   }
 
   return (
-    <div className="daily-briefing" aria-busy={Boolean(busy)}>
-      <section>
-        <div className="briefing-heading">
-          <h2>Ultimo riepilogo</h2>
-          <div className="briefing-actions">
-            <Button
-              variant="outline"
-              disabled={disabled}
-              onClick={() => actions && void update("refresh", actions.refresh)}
-            >
-              {busy === "refresh" ? "Aggiornamento…" : "Aggiorna"}
-            </Button>
-            <Button
-              disabled={disabled}
-              onClick={() => actions && void update("generate", actions.generate)}
-            >
-              {busy === "generate" ? "Generazione…" : "Genera ora"}
-            </Button>
-          </div>
-        </div>
-        {data.error && <p role="alert" className="briefing-error">{errorMessage(data.error)}</p>}
-        {error && <p role="alert" className="briefing-error">{error}</p>}
-        {latest && (
-          <p>
-            <time dateTime={latest.generatedAt}>
-              {new Intl.DateTimeFormat("it-IT", {
-                timeZone: settings.timezone,
-                dateStyle: "long",
-                timeStyle: "short",
-              }).format(new Date(latest.generatedAt))}
-            </time>{" "}
-            ({settings.timezone})
-          </p>
-        )}
-        {latest?.highlights.length ? (
-          <ol className="briefing-highlights" aria-live="polite">
-            {latest.highlights.map(({ instanceId, title, status, details }) => (
-              <li key={instanceId} data-state={status}>
-                <span>{statusLabels[status]}</span>
-                <div>
-                  <h3>{title}</h3>
-                  <ul>{details.map((detail) => <li key={detail}>{detail}</li>)}</ul>
-                </div>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <div className="briefing-empty" role="status">
-            <h3>{latest ? "Nessuna novità" : "Il tuo primo riepilogo"}</h3>
-            <p>
+    <MicrofrontendFrame
+      component={component}
+      title="Riepilogo giornaliero"
+      description={pageDescription}
+      actions={(
+        <>
+          <Button
+            variant="ghost"
+            disabled={disabled}
+            onClick={() => actions && void update("refresh", actions.refresh)}
+          >
+            {busy === "refresh" ? "Aggiornamento…" : "Aggiorna"}
+          </Button>
+          <Button
+            disabled={disabled}
+            onClick={() => actions && void update("generate", actions.generate)}
+          >
+            {busy === "generate" ? "Generazione…" : "Genera ora"}
+          </Button>
+        </>
+      )}
+    >
+      {data.error && <Notice tone="error">{errorMessage(data.error)}</Notice>}
+      {error && <Notice tone="error">{error}</Notice>}
+      <div
+        className="grid items-start gap-x-16 gap-y-12 [overflow-wrap:anywhere] lg:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)]"
+        aria-busy={Boolean(busy)}
+      >
+        <section aria-label="Ultimo riepilogo" aria-live="polite">
+          {latest && (
+            <CardTitle>
+              <time dateTime={latest.generatedAt}>
+                {new Intl.DateTimeFormat("it-IT", {
+                  timeZone: settings.timezone,
+                  dateStyle: "long",
+                  timeStyle: "short",
+                }).format(new Date(latest.generatedAt))}
+              </time>
+            </CardTitle>
+          )}
+          {latest?.highlights.length ? (
+            <ol className="divide-y">
+              {latest.highlights.map(({ instanceId, title, status, details }) => (
+                <li key={instanceId} className="py-5">
+                  <h3 className="flex flex-wrap items-baseline justify-between gap-x-6 text-[15px] leading-6 font-semibold">
+                    {title}
+                    {status === "attention" && <span className="text-sm font-medium text-warning">Da verificare</span>}
+                    {status === "busy" && <span className="text-sm font-medium text-primary">In corso</span>}
+                  </h3>
+                  <ul className="mt-1 max-w-[65ch] space-y-1 text-[15px] leading-6 text-muted-foreground">
+                    {details.map((detail) => <li key={detail}>{readable(detail)}</li>)}
+                  </ul>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <Empty title={latest ? "Nessuna novità" : "Il tuo primo riepilogo"} className="pt-3">
               {settings.sources?.length === 0
                 ? "Seleziona almeno una fonte e salva le impostazioni per includerne gli aggiornamenti."
-                : latest ? "Le fonti selezionate non segnalano aggiornamenti. Per ora non devi fare nulla."
-                  : "Scegli le fonti e salva le impostazioni. Puoi generare il riepilogo anche senza attivare la programmazione."}
-            </p>
+                : latest ? "Le fonti selezionate non segnalano aggiornamenti."
+                  : "Scegli le fonti, poi «Genera ora». Puoi farlo anche senza programmarlo ogni giorno."}
+            </Empty>
+          )}
+        </section>
+        <section className="space-y-5">
+          <div className="space-y-1">
+            <CardTitle>Ogni giorno</CardTitle>
+            {settings.enabled && !data.listening && (
+              <Notice tone="warning" className="text-sm">Controlli sospesi. Riprenderanno quando il servizio sarà di nuovo attivo.</Notice>
+            )}
+            {lastCheck && (
+              <Notice tone={lastCheck.result === "failed" ? "error" : "info"} role={undefined} className="text-sm">
+                Ultimo controllo del{" "}
+                <time dateTime={lastCheck.date}>{calendarDate.format(new Date(lastCheck.date))}</time>.
+                {" "}{results[lastCheck.result]}.
+              </Notice>
+            )}
           </div>
-        )}
-      </section>
-      <aside>
-        <h2>Programmazione giornaliera</h2>
-        <p>
-          {!settings.enabled ? "Disattivata. Puoi generare un riepilogo quando vuoi."
-            : data.listening ? "Attiva alle " + settings.time + " (" + settings.timezone + ")"
-              : "Controlli sospesi. Riprenderanno quando il servizio sarà di nuovo attivo."}
-        </p>
-        {lastCheck && (
-          <p className={lastCheck.result === "failed" ? "briefing-error" : ""}>
-            Ultimo controllo del{" "}
-            <time dateTime={lastCheck.date}>{calendarDate.format(new Date(lastCheck.date))}</time>.
-            {" "}{results[lastCheck.result]}.
-          </p>
-        )}
-        <Preferences
-          key={JSON.stringify(settings)}
-          settings={settings}
-          sources={sources}
-          disabled={disabled}
-          save={(next) => actions && void update("save", () => actions.save(next))}
-        />
-        {notice && <p role="status">{notice}</p>}
-      </aside>
-    </div>
+          <Preferences
+            key={JSON.stringify(settings)}
+            settings={settings}
+            sources={sources}
+            disabled={disabled}
+            saving={busy === "save"}
+            save={(next) => actions && void update("save", () => actions.save(next))}
+          />
+          {notice && <Notice role="status">{notice}</Notice>}
+        </section>
+      </div>
+    </MicrofrontendFrame>
   );
 }
 
-function Preferences({ settings, sources, disabled, save }: {
+function Toggle({ checked, onChange, children }: {
+  checked: boolean;
+  onChange(checked: boolean): void;
+  children: ReactNode;
+}) {
+  return (
+    <label className="flex items-center justify-between gap-6 text-[15px] leading-6">
+      {children}
+      <Switch checked={checked} onChange={onChange} />
+    </label>
+  );
+}
+
+const fieldStyle = "grid min-w-0 content-start gap-1.5 text-sm font-medium";
+const checkStyle = "flex min-h-9 items-center gap-3 text-[15px]";
+const boxStyle = "size-4 shrink-0 accent-primary";
+
+function Preferences({ settings, sources, disabled, saving, save }: {
   settings: BriefingSettings;
   sources: BriefingData["sources"];
   disabled: boolean;
+  saving: boolean;
   save(settings: BriefingSettings): void;
 }) {
   const [enabled, setEnabled] = useState(settings.enabled);
@@ -196,25 +237,17 @@ function Preferences({ settings, sources, disabled, save }: {
         sources: selected,
       });
     }}>
-      <fieldset disabled={disabled}>
-        <legend className="sr-only">Riepilogo automatico</legend>
-        <label className="briefing-check">
-          <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
-          Genera un riepilogo ogni giorno
-        </label>
-        <div className="briefing-time">
-          <label>Ora locale<Input required type="time" name="time" defaultValue={settings.time} /></label>
-          <label>Fuso orario
+      <fieldset disabled={disabled} className="min-w-0 space-y-5">
+        <Toggle checked={enabled} onChange={setEnabled}>Genera il riepilogo ogni giorno</Toggle>
+        <div className="grid grid-cols-2 gap-4">
+          <label className={fieldStyle}>Ora<Input required type="time" name="time" defaultValue={settings.time} /></label>
+          <label className={fieldStyle}>Fuso orario
             <Input required name="timezone" maxLength={80} defaultValue={settings.timezone} placeholder="Europe/Rome" />
           </label>
         </div>
-        {enabled && <p>Se l’orario è già passato, il primo controllo può avvenire oggi stesso.</p>}
-        <label className="briefing-check">
-          <input type="checkbox" checked={notify} onChange={(event) => setNotify(event.target.checked)} />
-          Avvisami quando il riepilogo cambia
-        </label>
+        <Toggle checked={notify} onChange={setNotify}>Avvisami quando cambia</Toggle>
         {notify && (
-          <label>Canale privato di destinazione
+          <label className={fieldStyle}>Canale
             <Input
               name="channel"
               required
@@ -222,46 +255,37 @@ function Preferences({ settings, sources, disabled, save }: {
               pattern="[a-zA-Z0-9_][a-zA-Z0-9_.\-]*"
               defaultValue={settings.preferredOutputChannel ?? ""}
             />
+            <span className="leading-6 font-normal text-muted-foreground">
+              Usa un canale che leggi solo tu. Gli avvisi partono solo con il riepilogo giornaliero attivo.
+            </span>
           </label>
         )}
-        <p>
-          {notify
-            ? "Usa un canale già configurato che puoi leggere solo tu. Le notifiche richiedono la programmazione attiva."
-            : "Nessuna notifica. Puoi leggere qui gli aggiornamenti salvati."}
-        </p>
-      </fieldset>
-      <fieldset disabled={disabled}>
-        <legend>Fonti</legend>
-        <label className="briefing-check">
-          <input
-            type="checkbox"
-            checked={selected === null}
-            onChange={(event) => setSelected(event.target.checked ? null : available)}
-          />
-          Includi tutte le fonti presenti e future
-        </label>
-        <div className="briefing-sources">
+        <Toggle checked={selected === null} onChange={(all) => setSelected(all ? null : available)}>
+          Includi tutte le fonti, anche le nuove
+        </Toggle>
+        <div hidden={selected === null} role="group" aria-label="Fonti">
           {sources.map(({ instanceId, title }) => (
-            <label key={instanceId} className="briefing-check">
+            <label key={instanceId} className={checkStyle} title={instanceId}>
               <input
                 type="checkbox"
+                className={boxStyle}
                 checked={selected === null || selected.includes(instanceId)}
                 onChange={() => toggle(instanceId)}
               />
-              <span>{title}<small>{instanceId}</small></span>
+              {title}
             </label>
           ))}
           {missing.map((id) => (
-            <label key={id} className="briefing-check">
-              <input type="checkbox" checked onChange={() => toggle(id)} />
-              <span>{id}<small>Non disponibile</small></span>
+            <label key={id} className={checkStyle}>
+              <input type="checkbox" className={boxStyle} checked onChange={() => toggle(id)} />
+              <span>{id} <span className="text-muted-foreground">non disponibile</span></span>
             </label>
           ))}
+          {!sources.length && <p className="text-[15px] text-muted-foreground">Nessun plugin condivide ancora un riepilogo.</p>}
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">Se cambi le fonti, il riepilogo attuale viene eliminato al salvataggio.</p>
         </div>
-        {!sources.length && <p>Vedrai qui le fonti quando i plugin condivideranno i loro riepiloghi con Main.</p>}
-        <p>Se cambi le fonti, al salvataggio il riepilogo precedente sarà eliminato.</p>
+        <Button type="submit" variant="outline">{saving ? "Salvataggio…" : "Salva"}</Button>
       </fieldset>
-      <Button type="submit" disabled={disabled}>Salva impostazioni</Button>
     </form>
   );
 }

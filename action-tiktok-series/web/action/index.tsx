@@ -1,5 +1,65 @@
 "use client";
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, ConfigurationEditor, InstanceSummary, MicrofrontendFrame, type MicrofrontendProps } from "@plaios/microfrontend";
-interface SeriesData { configured: boolean; provider: string; queries: string[]; videosPerQuery: number; startDate: string; everyDays: number; }
-export default function TikTokSeriesAction({ component, data, onSaveConfig }: MicrofrontendProps<SeriesData>) { return <MicrofrontendFrame component={component} title="TikTok series research" description="Real viral TikToks of the last week and the daily go2match episode brief. The Apify token is never shown."><div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]"><ConfigurationEditor component={component} onSaveConfig={onSaveConfig} /><div className="space-y-5"><Card><CardHeader><div className="flex items-center justify-between gap-3"><CardTitle>Trend source</CardTitle><Badge variant={data?.configured ? "success" : "outline"}>{data?.configured ? "Ready" : "Needs APIFY_TOKEN"}</Badge></div><CardDescription>Search queries scraped on every run.</CardDescription></CardHeader><CardContent className="space-y-3 text-sm"><Metric label="Provider" value={data?.provider ?? "Apify"} /><Metric label="Queries" value={(data?.queries ?? []).join(", ") || "Not resolved"} /><Metric label="Videos per query" value={String(data?.videosPerQuery ?? 6)} /><Metric label="Episode 1" value={data?.startDate ?? "-"} /><Metric label="Every" value={`${data?.everyDays ?? 4} days`} /></CardContent></Card><InstanceSummary component={component} /></div></div></MicrofrontendFrame>; }
-function Metric({ label, value }: { label: string; value: string }) { return <div className="flex items-start justify-between gap-4"><span className="text-muted-foreground">{label}</span><span className="max-w-48 break-all text-right font-mono text-xs">{value}</span></div>; }
+
+import {
+  CardDescription,
+  CardTitle,
+  ConfigurationEditor,
+  Facts,
+  InstanceSummary,
+  MicrofrontendFrame,
+  type MicrofrontendProps,
+} from "@plaios/microfrontend";
+
+interface SeriesData {
+  configured: boolean;
+  provider: string;
+  queries: string[];
+  videosPerQuery: number;
+  startDate: string;
+  everyDays: number;
+}
+
+export default function TikTokSeriesAction({ component, data, onSaveConfig }: MicrofrontendProps<SeriesData>) {
+  return (
+    <MicrofrontendFrame
+      component={component}
+      title="Serie TikTok"
+      description="PLAIOS cerca i TikTok più visti della settimana e prepara la traccia del prossimo episodio di go2match."
+    >
+      <div className="space-y-10">
+        <section className="grid gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+          <div className="space-y-1">
+            <CardTitle className="flex items-center gap-2.5">
+              <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${data?.configured ? "bg-success" : "bg-input"}`} />
+              {data?.configured ? "Configurata" : "Manca il token Apify"}
+            </CardTitle>
+            <CardDescription>
+              {data?.configured
+                ? "In chat scrivi “Scrivi lo script TikTok di oggi della serie go2match”, oppure crea un’automazione che lo faccia da sola."
+                : "Crea un token nel tuo account Apify e incollalo qui sotto. PLAIOS lo usa solo per leggere i video di TikTok."}
+            </CardDescription>
+          </div>
+          {data ? (
+            <Facts
+              items={[
+                { label: "Ricerche", value: data.queries.join(", ") || "Nessuna" },
+                { label: "Video per ricerca", value: data.videosPerQuery },
+                { label: "Primo episodio", value: localDate(data.startDate) },
+                { label: "Nuovo episodio", value: data.everyDays === 1 ? "Ogni giorno" : `Ogni ${data.everyDays} giorni` },
+                { label: "Fonte", value: data.provider },
+              ]}
+            />
+          ) : null}
+        </section>
+        <ConfigurationEditor component={component} onSaveConfig={onSaveConfig} />
+        <InstanceSummary component={component} />
+      </div>
+    </MicrofrontendFrame>
+  );
+}
+
+function localDate(value: string): string {
+  const date = new Date(`${value}T00:00:00`);
+
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("it-IT", { dateStyle: "long" });
+}

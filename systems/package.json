@@ -1,6 +1,6 @@
 {
   "name": "@plaios/systems",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Shared System 1 / System 2 helpers for PLAIOS plugins: question builders, System 2 ask, remembered protocols",
   "keywords": [
     "plaios",

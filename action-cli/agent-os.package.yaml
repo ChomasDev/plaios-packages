@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: action-cli
-name: CLI Inspector
-version: 0.4.0
+name: Comandi sul server
+version: 0.4.1
 description: Runs commands on the server in full, read-only or allowlist mode, never forwarding secrets
 interfaces:
   - id: action-cli.action

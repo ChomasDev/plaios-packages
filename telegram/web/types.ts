@@ -13,5 +13,9 @@ export interface TelegramStatus {
 }
 
 export function localTime(iso: string | undefined) {
-  return iso ? new Date(iso).toLocaleString() : "—";
+  return iso ? new Date(iso).toLocaleString("it-IT", { dateStyle: "medium", timeStyle: "short" }) : "Mai";
+}
+
+export function seconds(milliseconds: number) {
+  return `${(milliseconds / 1_000).toLocaleString("it-IT")} s`;
 }

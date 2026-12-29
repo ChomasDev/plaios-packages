@@ -1,26 +1,27 @@
 "use client";
 
-import { useState } from "react";
-import { Button, MicrofrontendFrame, type MicrofrontendProps } from "@plaios/microfrontend";
+import { useId, useState } from "react";
+import {
+  Button,
+  Empty,
+  InstanceSummary,
+  Label,
+  MicrofrontendFrame,
+  Notice,
+  Switch,
+  type MicrofrontendProps,
+} from "@plaios/microfrontend";
 import type { Activity, Delivery, EventsDashboard } from "../../src/activity.js";
 
+const timeOnly = new Intl.DateTimeFormat("it-IT", { timeStyle: "medium" });
 const dateTime = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeStyle: "medium" });
-
-function outcome({ delivered, failed, pending }: Delivery) {
-  const counts = [
-    delivered && `${delivered} ${delivered === 1 ? "consegna" : "consegne"}`,
-    failed && `${failed} ${failed === 1 ? "errore" : "errori"}`,
-    pending && `${pending} in attesa`,
-  ];
-
-  return counts.filter(Boolean).join(", ") || "Nessun destinatario";
-}
 
 export default function LocalEventsPage({ component, data }: MicrofrontendProps<EventsDashboard>) {
   const [update, setUpdate] = useState<{ from: EventsDashboard; activity: Activity }>();
   const [refreshing, setRefreshing] = useState(false);
   const [failedRefresh, setFailedRefresh] = useState(false);
   const [failuresOnly, setFailuresOnly] = useState(false);
+  const filterId = useId();
 
   // A new bridge response can belong to a different runtime or owner.
   const activity = update && update.from === data ? update.activity : data;
@@ -45,78 +46,91 @@ export default function LocalEventsPage({ component, data }: MicrofrontendProps<
     <MicrofrontendFrame
       component={component}
       title="Eventi locali"
-      description="Un evento può raggiungere più destinatari. Al riavvio dell’host, il registro e i conteggi si azzerano."
+      description="I messaggi che i componenti si scambiano. Il registro si azzera quando PLAIOS si riavvia."
     >
-      {!activity ? (
-        <p role="status">Attività non disponibile. Verifica che il servizio degli eventi locali sia attivo.</p>
-      ) : (
-        <section aria-label="Registro degli eventi" className="min-w-0 max-w-5xl wrap-anywhere">
-          <div className="flex flex-wrap items-center justify-between gap-5">
-            <dl className="flex flex-wrap gap-x-8 gap-y-3" aria-live="polite">
-              <Count label="Eventi pubblicati" value={activity.published} />
-              <Count label="Consegne riuscite" value={activity.delivered} />
-              <Count label="Consegne non riuscite" value={activity.failed} />
-            </dl>
-            <Button variant="outline" disabled={refreshing} onClick={refresh}>
-              {refreshing ? "Aggiornamento…" : "Aggiorna"}
-            </Button>
-          </div>
-          {failedRefresh && (
-            <p className="mt-4 text-sm text-destructive" role="alert">
-              Non ho potuto aggiornare il registro. Controlla la connessione e riprova.
-            </p>
-          )}
-          <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-            <h2 className="font-semibold">Eventi recenti</h2>
-            <label className="flex cursor-pointer items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={failuresOnly}
-                onChange={(event) => setFailuresOnly(event.target.checked)}
-              />
-              Mostra solo gli errori
-            </label>
-          </div>
-          {rows.length === 0 ? (
-            <p className="py-6 text-sm text-muted-foreground" role="status">
-              {failuresOnly
-                ? "Nessun errore di consegna tra gli eventi recenti."
-                : "Nessun evento. Aggiorna il registro dopo la pubblicazione di un evento."}
-            </p>
-          ) : (
-            <ol className="divide-y" aria-label="Eventi dal più recente">
-              {rows.map((row) => (
-                <li
-                  key={row.id}
-                  className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-baseline gap-1 py-4 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,auto)] sm:gap-x-5"
-                >
-                  <code className="break-all font-semibold">{row.type}</code>
-                  <span className={row.failed ? "font-medium text-destructive" : "text-muted-foreground"}>
-                    {outcome(row)}
-                  </span>
-                  <code className="break-all text-xs text-muted-foreground">{row.source}</code>
-                  <time
-                    className="text-xs tabular-nums text-muted-foreground sm:text-right"
-                    dateTime={row.at}
-                    title={row.at}
-                  >
-                    {dateTime.format(new Date(row.at))}
-                  </time>
-                </li>
-              ))}
-            </ol>
-          )}
-        </section>
-      )}
+      <div className="space-y-10">
+        {!activity ? (
+          <Notice role="status">Attività non disponibile. Verifica che il servizio degli eventi locali sia attivo.</Notice>
+        ) : (
+          <section aria-label="Registro degli eventi" className="min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-2">
+              <p className="text-sm text-muted-foreground" aria-live="polite">{summary(activity)}</p>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <span className="flex items-center gap-2.5">
+                  <Label htmlFor={filterId}>Mostra solo gli errori</Label>
+                  <Switch id={filterId} checked={failuresOnly} onChange={setFailuresOnly} />
+                </span>
+                <Button variant="ghost" disabled={refreshing} onClick={() => void refresh()}>
+                  {refreshing ? "Aggiornamento…" : "Aggiorna"}
+                </Button>
+              </div>
+            </div>
+            {failedRefresh ? (
+              <Notice tone="error">Non ho potuto aggiornare il registro. Controlla la connessione e riprova.</Notice>
+            ) : null}
+            {rows.length ? (
+              <ol className="divide-y" aria-label="Eventi dal più recente">
+                {rows.map((row) => <EventRow key={row.id} row={row} />)}
+              </ol>
+            ) : (
+              <Empty title={failuresOnly ? "Nessun errore" : "Nessun evento"}>
+                {failuresOnly
+                  ? "Tutti gli eventi recenti sono arrivati a destinazione."
+                  : "Gli eventi compaiono qui quando i componenti lavorano. Poi scegli “Aggiorna”."}
+              </Empty>
+            )}
+          </section>
+        )}
+        <InstanceSummary component={component} />
+      </div>
     </MicrofrontendFrame>
   );
 }
 
-function Count({ label, value }: { label: string; value: number }) {
+function EventRow({ row }: { row: Delivery }) {
   return (
-    <div>
-      <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="text-xl font-semibold tabular-nums">{value}</dd>
-    </div>
+    <li className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-0.5 py-3">
+      <div className="min-w-0 [overflow-wrap:anywhere]">
+        <code className="font-mono text-sm font-medium">{row.type}</code>
+        <span className="ml-3 text-sm text-muted-foreground">da {row.source}</span>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        <span className={row.failed ? "font-medium text-destructive" : undefined}>{outcome(row)}</span>
+        <time className="ml-4" dateTime={row.at} title={dateTime.format(new Date(row.at))}>
+          {formatTime(row.at)}
+        </time>
+      </p>
+    </li>
   );
+}
+
+function summary({ published, delivered, failed }: Activity): string {
+  const parts = [
+    count(published, "evento", "eventi"),
+    count(delivered, "consegna riuscita", "consegne riuscite"),
+    failed ? count(failed, "errore", "errori") : "nessun errore",
+  ];
+
+  return parts.join(", ");
+}
+
+function outcome({ delivered, failed, pending }: Delivery): string {
+  const counts = [
+    delivered && count(delivered, "consegna", "consegne"),
+    failed && count(failed, "errore", "errori"),
+    pending && `${pending} in attesa`,
+  ];
+
+  return counts.filter(Boolean).join(", ") || "Nessun destinatario";
+}
+
+function count(value: number, one: string, many: string): string {
+  return `${value} ${value === 1 ? one : many}`;
+}
+
+function formatTime(value: string): string {
+  const date = new Date(value);
+  const isToday = date.toDateString() === new Date().toDateString();
+
+  return (isToday ? timeOnly : dateTime).format(date);
 }

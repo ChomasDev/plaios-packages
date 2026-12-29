@@ -1,9 +1,9 @@
-import { Button, Input, Textarea } from "@plaios/microfrontend";
+import { Button, Input, Notice, Select, Switch, Textarea } from "@plaios/microfrontend";
 import { useState, type FormEvent } from "react";
 import type { MissionPlan, MissionView, Operation } from "../../src/contracts.js";
 
-const selectStyle = "w-full min-w-0 rounded-lg border border-input bg-background px-3 py-2 text-sm";
-const fieldStyle = "grid min-w-0 gap-1.5 text-sm font-medium";
+const fieldStyle = "grid min-w-0 content-start gap-1.5 text-sm font-medium";
+const hintStyle = "text-sm leading-6 font-normal text-muted-foreground";
 
 interface FormProps {
   operations: Operation[];
@@ -115,26 +115,30 @@ export function MissionForm({ operations, missions, eventsEnabled, busy, onCreat
   }
 
   return (
-    <form className="space-y-5" onSubmit={(event) => void submit(event)}>
-      <label className={fieldStyle}>
-        Obiettivo
-        <Input required name="goal" maxLength={180} placeholder="Controlla la spesa per la cena" />
-      </label>
-      <label className={fieldStyle}>
-        Scadenza (ora locale)
-        <Input name="deadline" type="datetime-local" />
-        <span className="text-xs font-normal text-muted-foreground">Se lasci vuoto, la missione scade tra un’ora.</span>
-      </label>
+    <form className="space-y-6" onSubmit={(event) => void submit(event)}>
+      <div className="grid gap-5 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <label className={fieldStyle}>
+          Obiettivo
+          <Input required name="goal" maxLength={180} placeholder="Controlla la spesa per la cena" />
+        </label>
+        <label className={fieldStyle}>
+          Scadenza
+          <Input name="deadline" type="datetime-local" />
+          <span className={hintStyle}>Se lasci vuoto, tra un’ora.</span>
+        </label>
+      </div>
 
-      {steps.map((id, index) => (
-        <Step
-          key={id}
-          id={id}
-          number={index + 1}
-          operations={operations}
-          remove={steps.length > 1 ? () => setSteps(steps.filter((key) => key !== id)) : undefined}
-        />
-      ))}
+      <div className="divide-y border-y">
+        {steps.map((id, index) => (
+          <Step
+            key={id}
+            id={id}
+            number={index + 1}
+            operations={operations}
+            remove={steps.length > 1 ? () => setSteps(steps.filter((key) => key !== id)) : undefined}
+          />
+        ))}
+      </div>
       <Button
         size="sm"
         variant="outline"
@@ -145,33 +149,35 @@ export function MissionForm({ operations, missions, eventsEnabled, busy, onCreat
       </Button>
 
       {dependencies.length > 0 && (
-        <details className="space-y-2 text-sm">
-          <summary className="cursor-pointer">Attendi il completamento di altre missioni</summary>
-          {dependencies.map(({ id, goal }) => (
-            <label key={id} className="flex items-start gap-2 break-words">
-              <input className="mt-1" type="checkbox" name="dependency" value={id} />
-              <span className="min-w-0">{goal}</span>
-            </label>
-          ))}
+        <details>
+          <summary className="w-fit rounded-md text-sm font-medium">Attendi il completamento di altre missioni</summary>
+          <div className="mt-2">
+            {dependencies.map(({ id, goal }) => (
+              <label key={id} className="flex min-h-9 items-center gap-3 py-1 text-[15px] leading-6 [overflow-wrap:anywhere]">
+                <input className="size-4 shrink-0 accent-primary" type="checkbox" name="dependency" value={id} />
+                {goal}
+              </label>
+            ))}
+          </div>
         </details>
       )}
 
       {eventsEnabled && (
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={wait} onChange={(event) => setWait(event.target.checked)} />
+        <label className="flex w-fit items-center gap-3 text-sm font-medium">
+          <Switch checked={wait} onChange={setWait} />
           Avvia dopo un evento
         </label>
       )}
       {wait && (
-        <fieldset className="min-w-0 space-y-3">
-          <legend className="text-sm font-semibold">Evento da attendere</legend>
+        <fieldset className="grid min-w-0 gap-5 sm:grid-cols-3">
+          <legend className="sr-only">Evento da attendere</legend>
           <label className={fieldStyle}>Tipo di evento<Input name="event" required placeholder="source.updated" /></label>
           <label className={fieldStyle}>Origine<Input name="source" required placeholder="input:example" /></label>
           <label className={fieldStyle}>ID di correlazione<Input name="correlation" required placeholder="item-42" /></label>
         </fieldset>
       )}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <Button type="submit" className="w-full" disabled={busy}>Crea missione</Button>
+      {error && <Notice tone="error">{error}</Notice>}
+      <Button type="submit" size="lg" disabled={busy}>{busy ? "Attendi…" : "Crea missione"}</Button>
     </form>
   );
 }
@@ -186,13 +192,18 @@ function Step({ id, number, operations, remove }: {
   const entry = operations.find((item) => operationKey(item) === selected) ?? operations[0]!;
 
   return (
-    <fieldset className="min-w-0 space-y-3 rounded-xl border p-3 sm:p-4">
-      <legend className="px-1 text-sm font-semibold">Passo {number}</legend>
+    <fieldset className="min-w-0 space-y-5 py-6">
+      <legend className="sr-only">Passo {number}</legend>
+      <div className="flex min-h-8 items-center justify-between gap-3">
+        <h3 className="text-[15px] font-semibold">Passo {number}</h3>
+        {remove && (
+          <Button size="sm" variant="ghost" aria-label={`Rimuovi il passo ${number}`} onClick={remove}>Rimuovi</Button>
+        )}
+      </div>
       <label className={fieldStyle}>
         Operazione
-        <select
+        <Select
           name={`${id}-operation`}
-          className={selectStyle}
           value={operationKey(entry)}
           onChange={(event) => setSelected(event.target.value)}
         >
@@ -201,17 +212,14 @@ function Step({ id, number, operations, remove }: {
               {operationLabel(operation)}{editorFor(operation) !== "json" && ` · ${operation.capabilityId}`}
             </option>
           ))}
-        </select>
+        </Select>
+        <span className={hintStyle}>
+          {entry.retrySafe
+            ? "Se il controllo non riesce, la missione può riprovare."
+            : "Serve la tua approvazione. L’operazione parte al massimo una volta."}
+        </span>
       </label>
-      <p className="text-xs text-muted-foreground">
-        {entry.retrySafe
-          ? "Se il controllo non riesce, la missione può riprovare entro il limite di tentativi."
-          : "Serve la tua approvazione. L’operazione verrà eseguita al massimo una volta."}
-      </p>
       <Arguments key={operationKey(entry)} id={id} entry={entry} />
-      {remove && (
-        <Button size="sm" variant="ghost" aria-label={`Rimuovi il passo ${number}`} onClick={remove}>Rimuovi passo</Button>
-      )}
     </fieldset>
   );
 }
@@ -224,16 +232,6 @@ function Arguments({ id, entry }: { id: number; entry: Operation }) {
 
   return (
     <>
-      <label className={fieldStyle}>
-        Cosa vuoi verificare?
-        <Input
-          name={`${id}-title`}
-          required
-          maxLength={100}
-          defaultValue={list ? "Controlla le voci ancora da completare" : editor === "json" ? "" : operationLabel(entry)}
-          placeholder="Descrivi il risultato atteso"
-        />
-      </label>
       {list ? (
         <label className={fieldStyle}>Nome della lista<Input name={`${id}-list`} required placeholder="Spesa" /></label>
       ) : thread ? (
@@ -242,49 +240,53 @@ function Arguments({ id, entry }: { id: number; entry: Operation }) {
         <label className={fieldStyle}>
           Parametri (JSON)
           <Textarea
-            className="font-mono text-xs"
+            className="font-mono text-[13px]"
             required
             spellCheck={false}
             name={`${id}-args`}
             defaultValue={editor === "allLists" ? '{"listName":null,"items":null}' : "{}"}
           />
           {entry.fields.length > 0 && (
-            <span className="break-words text-xs font-normal text-muted-foreground">Campi disponibili · {entry.fields.join(", ")}</span>
+            <span className={hintStyle}>Campi disponibili: {entry.fields.join(", ")}</span>
           )}
         </label>
       )}
       <label className={fieldStyle}>
-        Campo del risultato
+        Che cosa vuoi verificare?
         <Input
+          name={`${id}-title`}
           required
-          name={`${id}-path`}
-          className="font-mono"
-          defaultValue={list ? "open.length" : ""}
-          placeholder={thread ? "Es. data.tests.passed" : "Es. status"}
+          maxLength={100}
+          defaultValue={list ? "Controlla le voci ancora da completare" : editor === "json" ? "" : operationLabel(entry)}
+          placeholder="Descrivi il risultato atteso"
         />
-        {list && <span className="text-xs font-normal text-muted-foreground">Con il valore 0 la verifica passa quando tutte le voci sono completate.</span>}
       </label>
-      <div className="mission-values grid gap-3">
+      <div className="grid gap-5 sm:grid-cols-3">
+        <label className={fieldStyle}>
+          Campo del risultato
+          <Input
+            required
+            name={`${id}-path`}
+            className="font-mono text-sm"
+            defaultValue={list ? "open.length" : ""}
+            placeholder={thread ? "data.tests.passed" : "status"}
+          />
+        </label>
         <label className={fieldStyle}>
           Tipo di valore
-          <select
-            name={`${id}-type`}
-            className={selectStyle}
-            value={kind}
-            onChange={(event) => setKind(event.target.value)}
-          >
+          <Select name={`${id}-type`} value={kind} onChange={(event) => setKind(event.target.value)}>
             <option value="string">Testo</option>
             <option value="number">Numero</option>
             <option value="boolean">Vero o falso</option>
-          </select>
+          </Select>
         </label>
         <label className={fieldStyle}>
           Valore atteso
           {kind === "boolean" ? (
-            <select className={selectStyle} name={`${id}-equals`}>
+            <Select name={`${id}-equals`}>
               <option value="true">Vero</option>
               <option value="false">Falso</option>
-            </select>
+            </Select>
           ) : (
             <Input
               key={kind}
@@ -297,6 +299,7 @@ function Arguments({ id, entry }: { id: number; entry: Operation }) {
           )}
         </label>
       </div>
+      {list && <p className={hintStyle}>Con il valore 0 il passo è verificato quando la lista non ha più voci da completare.</p>}
     </>
   );
 }

@@ -1,6 +1,6 @@
 {
   "name": "@plaios/project-brain",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Personal project context, topic branches, decisions and contextual reminders for PLAIOS",
   "keywords": [
     "plaios",

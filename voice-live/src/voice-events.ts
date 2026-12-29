@@ -1,5 +1,6 @@
 import type { CapabilityResult } from "@plaios/core/domain";
 import type { VoiceBridge } from "./session.js";
+import { WINDOW_TOOL, type WindowRequest } from "./window-tool.js";
 
 export interface VoiceLine {
   role: "user" | "assistant" | "tool";
@@ -8,6 +9,10 @@ export interface VoiceLine {
 
 export interface VoiceOutput {
   push(line: VoiceLine): void;
+  /** Words of a line that is not finished yet. `push` replaces them with the whole line. */
+  hear?(line: VoiceLine): void;
+  /** Opens or closes an app on the page. False when it cannot. */
+  window?(request: WindowRequest): boolean;
   send(event: Record<string, unknown>): void;
   error(message: string): void;
 }
@@ -94,7 +99,7 @@ export class VoiceEvents {
           turn.finish(true);
         } catch {
           turn.finish(false);
-          if (this.current === turn) this.ui.error("The transcript could not be saved. Please start a new conversation.");
+          if (this.current === turn) this.ui.error("Non riesco a salvare quello che hai detto. Comincia una nuova chiamata.");
         }
         return;
 
@@ -121,7 +126,7 @@ export class VoiceEvents {
         return;
 
       case "error":
-        this.ui.error(record(event.error) ? String(event.error.message ?? "Realtime error") : "Realtime error");
+        this.ui.error(record(event.error) ? String(event.error.message ?? "Il servizio vocale ha segnalato un errore.") : "Il servizio vocale ha segnalato un errore.");
     }
   }
 
@@ -132,7 +137,7 @@ export class VoiceEvents {
     this.current = undefined;
     turn.finish(false);
     void this.bridge.cancel(this.key, turn.number).catch(() => {
-      if (!this.closed) this.ui.error("Could not confirm cancellation of the previous request.");
+      if (!this.closed) this.ui.error("Non so se la richiesta di prima si è fermata.");
     });
   }
 
@@ -184,6 +189,13 @@ export class VoiceEvents {
   private async execute(turn: Turn, name: string, raw: unknown): Promise<CapabilityResult> {
     try {
       const args: unknown = JSON.parse(String(raw));
+
+      if (name === WINDOW_TOOL) {
+        return this.ui.window?.(args as WindowRequest)
+          ? { success: true, data: null }
+          : { success: false, error: { code: "UNKNOWN_APP", message: "This app cannot be opened here." } };
+      }
+
       this.ui.push({ role: "tool", text: name });
       const result = await this.bridge.callTool(this.key, turn.number, name, args);
 

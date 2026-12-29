@@ -1,6 +1,6 @@
 {
   "name": "@plaios/action-perplexity-search",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Live Perplexity web-search action for PLAIOS",
   "keywords": ["plaios", "capability", "action", "web", "search", "perplexity"],
   "private": false,

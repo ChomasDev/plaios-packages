@@ -1,6 +1,6 @@
 {
   "name": "@plaios/personal-crm",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Keep contact history, track commitments and manage follow-ups",
   "keywords": ["plaios", "capability", "action", "crm", "contacts", "follow-up"],
   "plaios": {

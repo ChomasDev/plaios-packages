@@ -50,7 +50,7 @@ async function realtimeAnswer(sdp: string, clientSecret: string, signal: AbortSi
 export async function exchangeOffer(
   pc: RTCPeerConnection,
   bridge: VoiceBridge,
-  profile: AudioProfile | undefined,
+  { profile, apps }: { profile?: AudioProfile; apps?: readonly string[] },
   signal: AbortSignal,
   onSession: (key: string) => void,
 ) {
@@ -66,8 +66,7 @@ export async function exchangeOffer(
     throw new Error("WebRTC offer unavailable");
   }
 
-  // Omitting an unset profile keeps the host's JSON argument list free of null placeholders.
-  const args: [AudioProfile?] = profile ? [profile] : [];
+  const args = [profile ?? null, apps ?? []] as const;
   const session = live ? await bridge.connectLive(offer, ...args) : await bridge.createSession(...args);
 
   if (signal.aborted) {

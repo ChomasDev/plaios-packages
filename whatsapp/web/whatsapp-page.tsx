@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
-  Badge,
   Button,
   Card,
   CardContent,
@@ -10,9 +9,13 @@ import {
   CardHeader,
   CardTitle,
   ConfigurationEditor,
+  Empty,
+  Facts,
   Input,
   InstanceSummary,
+  Label,
   MicrofrontendFrame,
+  Notice,
   type MicrofrontendProps,
 } from "@plaios/microfrontend";
 
@@ -45,36 +48,39 @@ export interface WhatsappData extends WhatsappStatus {
   };
 }
 
-const STATE_LABEL: Record<WhatsappStatus["state"], string> = {
-  idle: "Non avviato",
-  connecting: "Connessione in corso",
-  qr: "In attesa",
-  open: "Collegato",
-  "logged-out": "Scollegato",
-  closed: "Riconnessione",
+const STATE: Record<WhatsappStatus["state"], { title: string; text: string }> = {
+  idle: { title: "Non avviato", text: "Il collegamento parte insieme all’ingresso WhatsApp." },
+  connecting: { title: "Connessione in corso", text: "Tra qualche secondo compare il codice QR, se serve collegare il telefono." },
+  qr: { title: "Collega il telefono", text: "Usa il telefono con il numero dedicato a PLAIOS, non quello personale." },
+  open: { title: "Collegato", text: "Scrivi dal tuo numero personale a quello dedicato: PLAIOS risponde nella stessa chat." },
+  "logged-out": { title: "Scollegato", text: "Il telefono ha chiuso il collegamento. Attendi un nuovo codice QR." },
+  closed: { title: "Riconnessione in corso", text: "PLAIOS riprova da solo. Controlla che il telefono sia acceso e in rete." },
 };
 
-const HANDLING_LABEL: Record<RecentMessage["handling"], string> = {
-  agent: "proprietario",
-  guest: "ospite",
-  ignored: "senza risposta",
-  "rate-limited": "limite raggiunto",
+const INACTIVE = {
+  title: "Non attivo",
+  text: "Scrivi nelle impostazioni il tuo numero personale con il prefisso, poi attiva l’ingresso WhatsApp per vedere il codice QR.",
 };
 
-const GUEST_LABEL: Record<WhatsappStatus["guests"], string> = {
+const HANDLING: Record<RecentMessage["handling"], string> = {
+  agent: "Tu",
+  guest: "Ospite",
+  ignored: "Senza risposta",
+  "rate-limited": "Limite raggiunto",
+};
+
+const GUESTS: Record<WhatsappStatus["guests"], string> = {
   off: "Solo tu ricevi risposte.",
-  allowlist: "Possono scrivere come ospiti i numeri consentiti e le persone a cui hai scritto.",
-  everyone: "Chiunque può scrivere come ospite.",
+  allowlist: "Oltre a te, possono scrivere come ospiti i numeri consentiti e le persone a cui hai scritto.",
+  everyone: "Chiunque può scrivere come ospite, con accesso limitato.",
 };
+
+const COLUMNS = "grid gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]";
 
 export function WhatsappPage({ component, data, onSaveConfig }: MicrofrontendProps<WhatsappData>) {
   const [status, setStatus] = useState<WhatsappStatus | undefined>(data);
-  const [logoutFailed, setLogoutFailed] = useState(false);
 
-  useEffect(() => {
-    setStatus(data);
-    setLogoutFailed(false);
-  }, [data]);
+  useEffect(() => setStatus(data), [data]);
 
   // A slow poll must never overwrite a later state or bring back a stale QR.
   useEffect(() => {
@@ -96,103 +102,98 @@ export function WhatsappPage({ component, data, onSaveConfig }: MicrofrontendPro
       }
     };
     const timer = setInterval(refresh, status?.state === "open" ? 10_000 : 2_000);
+
     return () => {
       alive = false;
       clearInterval(timer);
     };
   }, [data, status?.state]);
 
-  const state = status?.state ?? "idle";
-  async function unlink() {
-    if (!data?.actions) return;
-
-    setLogoutFailed(false);
-    const result = await data.actions.logout().catch(() => ({ ok: false }));
-    setLogoutFailed(!result.ok);
-  }
-
   return (
     <MicrofrontendFrame
       component={component}
       title="WhatsApp"
-      description="Collega il numero dedicato a PLAIOS. Il tuo numero personale identifica il proprietario. Gli ospiti hanno accesso limitato."
+      description="PLAIOS usa un numero tutto suo. Il tuo numero personale gli dice che sei tu."
     >
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="space-y-10">
+        <Device status={status} actions={data?.actions} />
+        {status && (status.state === "open" || status.recent.length) ? <Recent messages={status.recent} /> : null}
+        {status ? <People status={status} /> : null}
         <ConfigurationEditor component={component} onSaveConfig={onSaveConfig} />
-        <div className="space-y-5">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between gap-3">
-                <CardTitle>Dispositivo</CardTitle>
-                <Badge variant={state === "open" ? "success" : "outline"}>{STATE_LABEL[state]}</Badge>
-              </div>
-              <CardDescription>
-                {state === "open"
-                  ? `Collegato come ${status?.me ?? "numero dedicato"}.`
-                  : "Sul telefono dedicato apri WhatsApp › Dispositivi collegati › Collega un dispositivo. Poi scansiona il codice QR."}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4 text-sm">
-              {status?.qr && state === "qr" ? (
-                <img src={status.qr} alt="Codice QR per collegare WhatsApp" className="mx-auto w-64 rounded-md bg-white p-2" />
-              ) : null}
-              {state === "qr" && data?.actions ? <PairDevice actions={data.actions} /> : null}
-              {state === "open" ? (
-                <div className="space-y-2">
-                  <Button variant="outline" disabled={!data?.actions} onClick={unlink}>Scollega</Button>
-                  {logoutFailed ? <p role="alert">Non ho potuto confermare la disconnessione. Verifica dal telefono.</p> : null}
-                </div>
-              ) : null}
-              {status?.lastError ? <p className="text-xs text-muted-foreground">{status.lastError}</p> : null}
-            </CardContent>
-          </Card>
-          <Card>
-            <CardHeader>
-              <CardTitle>Chi riceve risposte</CardTitle>
-              <CardDescription>{status ? GUEST_LABEL[status.guests] : "Servizio non attivo."}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2 text-sm">
-              <Row label="Proprietario" value={status?.owner ?? "—"} />
-              <Row label="Numeri consentiti" value={status?.guestNumbers.join(", ") || "—"} />
-              <Row label="Contatti a cui hai scritto" value={status?.contacted.join(", ") || "—"} />
-              <Row label="Inoltro al proprietario" value={status?.notifyOwner ? "sì" : "no"} />
-            </CardContent>
-          </Card>
-          <InstanceSummary component={component} />
-        </div>
+        <InstanceSummary component={component} />
       </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Messaggi recenti</CardTitle>
-          <CardDescription>Dall’ultimo avvio, dal più recente.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {!status?.recent.length ? (
-            <div className="grid min-h-32 place-items-center rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-              Nessun messaggio WhatsApp.
-            </div>
-          ) : (
-            <div className="divide-y rounded-lg border">
-              {status.recent.map((message) => (
-                <article key={`${message.at}-${message.from}`} className="space-y-1 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <code className="min-w-0 [overflow-wrap:anywhere] text-xs font-semibold">{message.name ? `${message.name} · ${message.from}` : message.from}</code>
-                    <Badge variant={message.handling === "agent" ? "success" : "outline"}>{HANDLING_LABEL[message.handling]}</Badge>
-                  </div>
-                  <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm leading-6">{message.preview}</p>
-                  <time className="text-xs text-muted-foreground">{message.at}</time>
-                </article>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
     </MicrofrontendFrame>
   );
 }
 
+function Device({ status, actions }: { status?: WhatsappStatus; actions?: WhatsappData["actions"] }) {
+  const isOpen = status?.state === "open";
+  const { title, text } = status ? STATE[status.state] : INACTIVE;
+
+  return (
+    <section className={COLUMNS}>
+      <div className="space-y-5">
+        <div className="space-y-1">
+          <CardTitle className="flex items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className={`size-2 shrink-0 rounded-full ${isOpen ? "bg-success" : status ? "bg-warning" : "bg-input"}`}
+            />
+            {title}
+          </CardTitle>
+          <CardDescription>{text}</CardDescription>
+        </div>
+        {status?.lastError ? <Notice tone="warning">{status.lastError}</Notice> : null}
+        {status?.state === "qr" ? (
+          <ol className="list-decimal space-y-1.5 pl-5 text-[15px] leading-6 marker:text-muted-foreground marker:[font-variant-numeric:normal]">
+            <li>Apri WhatsApp e vai su Dispositivi collegati.</li>
+            <li>Tocca Collega un dispositivo.</li>
+            <li>Inquadra il codice QR.</li>
+          </ol>
+        ) : null}
+        {status?.state === "qr" && actions ? <PairDevice actions={actions} /> : null}
+      </div>
+      {status?.state === "qr" && status.qr ? (
+        <img
+          src={status.qr}
+          alt="Codice QR per collegare WhatsApp"
+          className="w-full max-w-72 rounded-2xl bg-white p-3 md:justify-self-end"
+        />
+      ) : null}
+      {isOpen ? <Linked me={status.me} actions={actions} /> : null}
+    </section>
+  );
+}
+
+function Linked({ me, actions }: { me?: string; actions?: WhatsappData["actions"] }) {
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function unlink() {
+    if (!actions) return;
+
+    if (!window.confirm("Scollegare WhatsApp? PLAIOS smette di ricevere e inviare messaggi finché non colleghi di nuovo il telefono.")) return;
+
+    setFailed(false);
+    setPending(true);
+    const result = await actions.logout().catch(() => ({ ok: false }));
+    setPending(false);
+    setFailed(!result.ok);
+  }
+
+  return (
+    <div className="space-y-4">
+      <Facts items={[{ label: "Numero dedicato", value: me ?? "Collegato" }]} />
+      <Button variant="outline" disabled={!actions || pending} onClick={unlink}>
+        {pending ? "Scollegamento…" : "Scollega"}
+      </Button>
+      {failed ? <Notice tone="error">Non ho potuto confermare la disconnessione. Verifica dal telefono.</Notice> : null}
+    </div>
+  );
+}
+
 function PairDevice({ actions }: { actions: WhatsappData["actions"] }) {
+  const id = useId();
   const [phone, setPhone] = useState("");
   const [pairing, setPairing] = useState<{ code?: string; error?: string }>();
   const [pending, setPending] = useState(false);
@@ -212,11 +213,17 @@ function PairDevice({ actions }: { actions: WhatsappData["actions"] }) {
   }
 
   return (
-    <div className="space-y-2">
-      <p className="text-muted-foreground">Per ricevere un codice, inserisci il numero dedicato a PLAIOS.</p>
+    <form
+      className="space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void requestCode();
+      }}
+    >
+      <Label htmlFor={id} className="block">Non puoi inquadrare il QR? Scrivi il numero dedicato a PLAIOS</Label>
       <div className="flex flex-wrap gap-2">
         <Input
-          aria-label="Numero dedicato a PLAIOS"
+          id={id}
           autoComplete="off"
           inputMode="tel"
           disabled={pending}
@@ -226,22 +233,75 @@ function PairDevice({ actions }: { actions: WhatsappData["actions"] }) {
             setPhone(event.target.value);
           }}
           placeholder="+39 333 1234567"
+          className="max-w-56 flex-1"
         />
-        <Button variant="outline" disabled={pending || !phone.trim()} onClick={requestCode}>
+        <Button type="submit" variant="outline" className="h-10" disabled={pending || !phone.trim()}>
           {pending ? "Attendi…" : "Ottieni codice"}
         </Button>
       </div>
-      {pairing?.code ? <p role="status" className="font-mono text-lg tracking-widest">{pairing.code}</p> : null}
-      {pairing?.error ? <p role="alert" className="text-destructive">{pairing.error}</p> : null}
-    </div>
+      {pairing?.code ? (
+        <p role="status" className="text-[15px] leading-6">
+          Scrivi questo codice sul telefono: <strong className="font-mono text-lg whitespace-nowrap">{pairing.code}</strong>
+        </p>
+      ) : null}
+      {pairing?.error ? <Notice tone="error">{pairing.error}</Notice> : null}
+    </form>
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Recent({ messages }: { messages: RecentMessage[] }) {
   return (
-    <div className="flex items-start justify-between gap-4">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="min-w-0 text-right font-mono text-xs [overflow-wrap:anywhere]">{value}</span>
-    </div>
+    <Card>
+      <CardHeader>
+        <CardTitle>Messaggi recenti</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {messages.length ? (
+          <ul className="divide-y">
+            {messages.map((message) => (
+              <li key={`${message.at}-${message.from}`} className="space-y-1 py-3 first:pt-0">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-6">
+                  <span className="min-w-0 text-[15px] font-medium [overflow-wrap:anywhere]">
+                    {message.name ?? message.from}
+                    {message.name ? <span className="ml-2 text-sm font-normal text-muted-foreground">{message.from}</span> : null}
+                  </span>
+                  <span className="text-sm text-muted-foreground">
+                    {HANDLING[message.handling]}, <time dateTime={message.at}>{localTime(message.at)}</time>
+                  </span>
+                </div>
+                <p className="max-w-[75ch] text-[15px] leading-6 whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+                  {message.preview}
+                </p>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <Empty title="Ancora nessun messaggio" className="py-0">Qui vedi i messaggi arrivati dall’ultimo avvio.</Empty>
+        )}
+      </CardContent>
+    </Card>
   );
+}
+
+function People({ status }: { status: WhatsappStatus }) {
+  return (
+    <section className={COLUMNS}>
+      <div className="space-y-1">
+        <CardTitle>Chi riceve risposte</CardTitle>
+        <CardDescription>{GUESTS[status.guests]}</CardDescription>
+      </div>
+      <Facts
+        items={[
+          { label: "Tu", value: status.owner },
+          { label: "Numeri consentiti", value: status.guestNumbers.join(", ") || "Nessuno" },
+          { label: "Persone a cui hai scritto", value: status.contacted.join(", ") || "Nessuna" },
+          { label: "Ti inoltro i messaggi degli altri", value: status.notifyOwner ? "Sì" : "No" },
+        ]}
+      />
+    </section>
+  );
+}
+
+function localTime(iso: string) {
+  return new Date(iso).toLocaleString("it-IT", { dateStyle: "medium", timeStyle: "short" });
 }

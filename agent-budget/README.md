@@ -1,6 +1,6 @@
 # Agent Budget
 
-`@plaios/agent-budget` 0.1.0 adds a private usage dashboard, a read-only agent tool and a Main summary. It works locally with the host's scoped database and event bus.
+`@plaios/agent-budget` 0.1.1 adds a private usage dashboard, a read-only agent tool and a Main summary. It works locally with the host's scoped database and event bus.
 
 ## Enable the plugin
 
@@ -8,7 +8,7 @@ Add the following component to a PLAIOS host that provides `database` and `event
 
 ```yaml
 - package: "@plaios/agent-budget"
-  version: 0.1.0
+  version: 0.1.1
   interface: agent-budget.action
   instanceId: action:agent-budget
   config:

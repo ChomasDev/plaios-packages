@@ -1,8 +1,16 @@
 import { useId, useState, type FormEvent } from "react";
-import { Button, Input, Textarea } from "@plaios/microfrontend";
+import { Button, Input, Segmented, Textarea } from "@plaios/microfrontend";
 import type { ProjectInput } from "../../src/index.js";
 
-type Kind = "fact" | "decision" | "remind";
+const kinds = [
+  { value: "fact", label: "Fatto" },
+  { value: "decision", label: "Decisione" },
+  { value: "remind", label: "Promemoria" },
+] as const;
+
+type Kind = typeof kinds[number]["value"];
+
+const fieldStyle = "grid min-w-0 content-start gap-1.5 text-sm font-medium";
 
 export function request(action: ProjectInput["action"], id: string | null = null): ProjectInput {
   return {
@@ -49,26 +57,28 @@ export function EntryForm({ project, projects, reminder, busy, onClose, onSave }
   }
 
   return (
-    <form className="pb-editor" onSubmit={submit} aria-label="Nuova voce">
-      <fieldset disabled={busy}>
-        <legend className="sr-only">Cosa vuoi far ricordare all’agente?</legend>
-        <div className="pb-options">
-          {(["fact", "decision", "remind"] as const).map((value) => (
-            <label key={value}>
-              <input
-                type="radio"
-                name="kind"
-                value={value}
-                checked={kind === value}
-                onChange={() => setKind(value)}
-              />
-              {{ fact: "Fatto", decision: "Decisione", remind: "Promemoria" }[value]}
-            </label>
-          ))}
-        </div>
+    <form onSubmit={submit} aria-label="Nuova voce">
+      <fieldset disabled={busy} className="max-w-2xl min-w-0 space-y-5">
+        <Segmented label="Tipo di voce" value={kind} options={kinds} onChange={(next) => setKind(next)} />
 
-        <div className="pb-fields">
-          <label>
+        <label className={fieldStyle}>
+          {isReminder ? "Ricordami di" : kind === "decision" ? "Che cosa hai deciso?" : "Che cosa devo ricordare?"}
+          <Textarea
+            name="text"
+            required
+            maxLength={isReminder ? 220 : 600}
+            placeholder={isReminder ? "Verificare il piano di ripristino" : "Scrivi un dettaglio confermato"}
+          />
+        </label>
+
+        <div className="grid gap-5 sm:grid-cols-2">
+          {isReminder && (
+            <label className={fieldStyle}>
+              Quando scrivo tutte queste parole
+              <Input name="trigger" maxLength={100} required placeholder="versione di prova" />
+            </label>
+          )}
+          <label className={fieldStyle}>
             {isReminder ? "Progetto (facoltativo)" : "Progetto"}
             <Input
               name="project"
@@ -83,38 +93,22 @@ export function EntryForm({ project, projects, reminder, busy, onClose, onSave }
             </datalist>
           </label>
           {isReminder && (
-            <label>
-              Quando uso tutte queste parole
-              <Input name="trigger" maxLength={100} required placeholder="Versione di prova" />
-            </label>
+            <>
+              <label className={fieldStyle}>
+                Ore minime tra due promemoria
+                <Input name="cooldown" type="number" defaultValue="24" min="1" max="8760" required />
+              </label>
+              <label className={fieldStyle}>
+                Scadenza
+                <Input name="expiration" type="datetime-local" />
+                <span className="leading-6 font-normal text-muted-foreground">Se lasci vuoto, tra 90 giorni.</span>
+              </label>
+            </>
           )}
         </div>
 
-        <label>
-          {isReminder ? "Ricordami di" : kind === "decision" ? "Che cosa hai deciso?" : "Che cosa devo ricordare?"}
-          <Textarea
-            name="text"
-            required
-            maxLength={isReminder ? 220 : 600}
-            placeholder={isReminder ? "Verificare il piano di ripristino" : "Scrivi un dettaglio confermato"}
-          />
-        </label>
-
-        {isReminder && (
-          <div className="pb-fields">
-            <label>
-              Ore minime tra due promemoria
-              <Input name="cooldown" type="number" defaultValue="24" min="1" max="8760" required />
-            </label>
-            <label>
-              Scadenza (predefinita tra 90 giorni)
-              <Input name="expiration" type="datetime-local" />
-            </label>
-          </div>
-        )}
-
-        <div className="pb-actions">
-          <Button type="submit">{isReminder ? "Salva promemoria" : "Salva nota"}</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit">{busy ? "Salvataggio…" : isReminder ? "Salva promemoria" : "Salva nota"}</Button>
           <Button variant="ghost" onClick={onClose}>Annulla</Button>
         </div>
       </fieldset>

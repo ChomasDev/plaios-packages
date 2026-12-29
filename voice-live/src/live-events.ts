@@ -73,7 +73,7 @@ export class LiveEvents {
 
     this.pending = undefined;
     void this.bridge.cancel(this.key, turn.number).catch(() => {
-      if (!this.closed) this.ui.error("Could not confirm cancellation of the previous request.");
+      if (!this.closed) this.ui.error("Non so se la richiesta di prima si è fermata.");
     });
   }
 
@@ -119,6 +119,7 @@ export class LiveEvents {
     turn.text += event.delta;
     turn.end = end ?? turn.end;
     turn.updated = Date.now();
+    this.ui.hear?.({ role, text: turn.text.trim() });
     clearTimeout(turn.timer);
     turn.timer = setTimeout(() => this.flush(turn), QUIET_MS);
   }
@@ -132,7 +133,7 @@ export class LiveEvents {
     turn.saved = this.bridge.remember(this.key, turn.role, text, turn.number).then(
       () => true,
       () => {
-        if (!this.closed) this.ui.error("The transcript could not be saved. Please start a new conversation.");
+        if (!this.closed) this.ui.error("Non riesco a salvare quello che hai detto. Comincia una nuova chiamata.");
 
         return false;
       },
@@ -182,6 +183,8 @@ export class LiveEvents {
       if (this.closed || this.pending !== turn) return;
 
       for (const text of result.calls) this.ui.push({ role: "tool", text });
+
+      for (const request of result.windows ?? []) this.ui.window?.(request);
 
       if (result.approval) this.ui.push({ role: "tool", text: result.answer });
 

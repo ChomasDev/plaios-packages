@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: memory-graph
-name: Graph Memory
-version: 0.5.2-main.0
+name: Memoria
+version: 0.5.2-main.1
 description: Weighted, decaying, vector-ranked property graph memory with an interactive explorer
 interfaces:
   - id: memory-graph.memory

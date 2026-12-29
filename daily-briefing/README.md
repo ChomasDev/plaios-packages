@@ -1,6 +1,6 @@
 # Daily Briefing
 
-`@plaios/daily-briefing` 0.1.0 turns selected Main summaries into a private, prioritized update. Its input, agent tool, Main summary and React page share one instance. Briefings are composed locally without a model.
+`@plaios/daily-briefing` 0.1.1 turns selected Main summaries into a private, prioritized update. Its input, agent tool, Main summary and React page share one instance. Briefings are composed locally without a model.
 
 ## Enable the plugin
 
@@ -8,7 +8,7 @@ Set `AGENT_OS_USER_ID` in the host and enable a scoped database. The host suppli
 
 ```yaml
 - package: "@plaios/daily-briefing"
-  version: 0.1.0
+  version: 0.1.1
   interface: daily-briefing.input
   instanceId: input:daily-briefing
 ```

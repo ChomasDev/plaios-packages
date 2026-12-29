@@ -2,16 +2,12 @@
 
 import { useEffect, useState } from "react";
 import {
-  Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
   CardTitle,
   Input,
-  Label,
   MicrofrontendFrame,
+  Notice,
+  Switch,
   type MicrofrontendProps,
 } from "@plaios/microfrontend";
 import { confirmedFact, type Finding, type ReflectionData } from "../../src/contracts.js";
@@ -25,6 +21,20 @@ const names = {
   consolidation: "Fatti collegati",
   procedure: "Procedura ricorrente",
 };
+
+const dateFormat = new Intl.DateTimeFormat("it-IT", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const dayFormat = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium" });
+
+/** The schedule is stored in UTC, so tell the reader when it falls on their clock. */
+function localTime(utc: string) {
+  return new Date(`${new Date().toISOString().slice(0, 10)}T${utc}Z`)
+    .toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+}
 
 export default function NightReflectionPage({ component, data }: MicrofrontendProps<ReflectionData>) {
   const [snapshot, setSnapshot] = useState(data);
@@ -60,97 +70,105 @@ export default function NightReflectionPage({ component, data }: MicrofrontendPr
   const disabled = busy || !data?.actions;
   const { lastRun, lastError, schedule } = snapshot ?? {};
 
+  const ready = Boolean(snapshot?.configured && schedule);
+
   return (
     <MicrofrontendFrame
       component={component}
       title="Night Reflection"
-      description="Confronta i ricordi e rivedi le richieste ricorrenti. Ogni proposta che accetti crea una nota separata e conserva gli originali."
+      description="Trova nei ricordi doppioni, contraddizioni e richieste ricorrenti. Quello che accetti diventa una nota nuova, gli originali restano."
+      actions={ready && (
+        <>
+          <Button variant="ghost" disabled={disabled} onClick={() => run((api) => api.refresh())}>Aggiorna</Button>
+          <Button variant="outline" disabled={disabled} onClick={() => run((api) => api.run())}>
+            {busy ? "Attendi…" : "Avvia revisione"}
+          </Button>
+        </>
+      )}
     >
       {!snapshot?.configured || !schedule ? (
-        <p role="status">
+        <Notice role="status">
           {snapshot?.configured === false
             ? "Imposta AGENT_OS_USER_ID nell’host per rivedere i tuoi ricordi."
             : "Collega Night Reflection all’host per avviare una revisione."}
-        </p>
+        </Notice>
       ) : (
-        <div className="night-review" aria-busy={busy}>
-          <div className="night-review-toolbar">
+        <div className="max-w-4xl space-y-12 [overflow-wrap:anywhere]" aria-busy={busy}>
+          {(error || lastError) && (
+            <Notice tone="error">{error || "Revisione non riuscita. Controlla il collegamento alla memoria e al database."}</Notice>
+          )}
+          <section>
             <div aria-live="polite">
-              <h2 className="text-xl font-medium">{snapshot.pending} {snapshot.pending === 1 ? "proposta" : "proposte"} da valutare</h2>
-              <p className="text-sm text-muted-foreground">
+              <CardTitle>
+                {snapshot.pending
+                  ? `${snapshot.pending} ${snapshot.pending === 1 ? "proposta" : "proposte"} da valutare`
+                  : "Nessuna proposta da valutare"}
+              </CardTitle>
+              <p className="text-sm leading-6 text-muted-foreground">
                 {lastRun
-                  ? `${lastRun.scanned} ${lastRun.scanned === 1 ? "ricordo confrontato" : "ricordi confrontati"} · `
-                    + (lastRun.trigger === "manual" ? "Revisione manuale" : "Revisione programmata")
-                    + " · " + new Date(lastRun.at).toLocaleString("it-IT")
+                  ? `Ultima revisione ${lastRun.trigger === "manual" ? "avviata da te" : "programmata"}, `
+                    + `${dateFormat.format(new Date(lastRun.at))}: ${lastRun.scanned} `
+                    + (lastRun.scanned === 1 ? "ricordo confrontato." : "ricordi confrontati.")
                   : "Non hai ancora avviato una revisione."}
               </p>
             </div>
-            <div className="night-review-actions">
-              <Button variant="outline" disabled={disabled} onClick={() => run((api) => api.refresh())}>
-                Aggiorna
-              </Button>
-              <Button disabled={disabled} onClick={() => run((api) => api.run())}>
-                {busy ? "Aggiornamento…" : "Avvia revisione"}
-              </Button>
+            {snapshot.pending > snapshot.findings.length && (
+              <Notice role="status" className="mt-3">Alcune fonti sono cambiate. Avvia una nuova revisione per aggiornare l’elenco.</Notice>
+            )}
+            <div className="divide-y">
+              {snapshot.findings.map((item) => (
+                <Review key={item.id} finding={item} run={run} disabled={disabled} />
+              ))}
             </div>
-          </div>
-          {(error || lastError) && <p role="alert" className="text-destructive">{error || "Revisione non riuscita. Controlla il collegamento alla memoria e al database."}</p>}
-          <Card>
-            <CardHeader>
-              <div className="night-review-toolbar">
-                <CardTitle>Revisione giornaliera</CardTitle>
-                <Badge variant={schedule.enabled ? "success" : "outline"}>
-                  {schedule.enabled ? schedule.time + " UTC" : "Disattivata"}
-                </Badge>
+          </section>
+
+          <section className="max-w-xl space-y-4">
+            <div className="flex items-start justify-between gap-6">
+              <div>
+                <CardTitle id="night-schedule">Ogni notte</CardTitle>
+                <p className="text-sm leading-6 text-muted-foreground">Prepara le proposte da solo. Non salva note e non esegue comandi.</p>
               </div>
-              <CardDescription>
-                La revisione automatica propone modifiche senza salvare note o eseguire comandi.
-                {schedule.enabled && !snapshot.listening && " Riavvia il modulo di ingresso nell’host per riprendere le revisioni."}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="night-review-actions">
-              <Label htmlFor="night-review-time">Orario UTC</Label>
-              <Input
-                id="night-review-time"
-                type="time"
-                className="w-32"
-                value={time}
-                disabled={disabled}
-                onChange={(event) => setTime(event.target.value)}
-                required
+              <Switch
+                aria-labelledby="night-schedule"
+                checked={schedule.enabled}
+                disabled={disabled || !time}
+                onChange={(enabled) => void run((api) => api.schedule(enabled, enabled ? time : schedule.time))}
               />
-              <Button
-                variant="outline"
-                disabled={disabled || !time || (schedule.enabled && time === schedule.time)}
-                onClick={() => run((api) => api.schedule(true, time))}
-              >
-                {schedule.enabled ? "Salva orario" : "Attiva revisione giornaliera"}
-              </Button>
-              {schedule.enabled && (
-                <Button
-                  variant="secondary"
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="grid gap-1.5 text-sm font-medium">
+                Orario UTC
+                <Input
+                  type="time"
+                  className="w-36"
+                  value={time}
                   disabled={disabled}
-                  onClick={() => run((api) => api.schedule(false, schedule.time))}
-                >
-                  Disattiva
+                  onChange={(event) => setTime(event.target.value)}
+                  required
+                />
+              </label>
+              {schedule.enabled && time && time !== schedule.time && (
+                <Button size="lg" variant="outline" disabled={disabled} onClick={() => run((api) => api.schedule(true, time))}>
+                  Salva orario
                 </Button>
               )}
-            </CardContent>
-          </Card>
-          {snapshot.pending > snapshot.findings.length && (
-            <p role="status">Alcune fonti sono cambiate o non sono più disponibili. Avvia una nuova revisione per aggiornare l’elenco.</p>
-          )}
-          {lastRun && !snapshot.pending && <p>Non ci sono proposte da valutare.</p>}
-          {snapshot.findings.map((item) => (
-            <Review key={item.id} finding={item} run={run} disabled={disabled} />
-          ))}
+            </div>
+            {time && <p className="text-sm leading-6 text-muted-foreground">Da te sono le {localTime(time)}.</p>}
+            {schedule.enabled && !snapshot.listening && (
+              <Notice tone="warning">Riavvia il modulo di ingresso nell’host per riprendere le revisioni.</Notice>
+            )}
+          </section>
+
           {snapshot.reviewed.length > 0 && (
-            <details className="text-sm">
-              <summary className="cursor-pointer font-medium">Cronologia delle revisioni ({snapshot.reviewed.length})</summary>
-              <ul className="mt-3 space-y-2">
+            <details>
+              <summary className="w-fit rounded-md text-sm font-medium text-muted-foreground hover:text-foreground">Proposte già valutate</summary>
+              <ul className="mt-2 divide-y">
                 {snapshot.reviewed.map((item) => (
-                  <li key={item.id}>
-                    {names[item.kind]} · {item.decision === "applied" ? "Nota salvata" : "Proposta scartata"} · {new Date(item.at).toLocaleString("it-IT")}
+                  <li key={item.id} className="flex flex-wrap items-baseline justify-between gap-x-6 py-3 text-[15px] leading-6">
+                    {names[item.kind]}
+                    <span className="text-sm text-muted-foreground">
+                      {item.decision === "applied" ? "Nota salvata" : "Proposta scartata"}, {dateFormat.format(new Date(item.at))}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -170,57 +188,52 @@ function Review({ finding, run, disabled }: {
   const [selected, setSelected] = useState<string>();
   const conflict = finding.kind === "contradiction";
   const choice = finding.evidence.find(({ ref }) => ref === selected);
+  const note = choice ? confirmedFact(choice.text) : finding.proposal;
 
   return (
-    <Card>
-      <CardHeader>
-        <div className="night-review-toolbar">
-          <CardTitle>{names[finding.kind]}</CardTitle>
-          <Badge variant="outline">{finding.evidence.length} {finding.evidence.length === 1 ? "fonte" : "fonti"}</Badge>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <fieldset className="night-evidence">
-          <legend className="mb-2 text-sm font-medium">
-            {conflict ? "Quale informazione è ancora valida?" : "Ricordi di origine"}
-          </legend>
-          {finding.evidence.map(({ ref, date, text }) => (
-            <div className="night-source" key={ref}>
+    <article className="space-y-5 py-7">
+      <fieldset className="min-w-0">
+        <legend className="text-[15px] leading-6 font-semibold">
+          {names[finding.kind]}{conflict && ". Che cosa è ancora vero?"}
+        </legend>
+        {finding.evidence.map(({ ref, date, text }) => {
+          const Row = conflict ? "label" : "div";
+
+          return (
+            <Row key={ref} className="mt-3 flex items-start gap-3 text-[15px] leading-6">
               {conflict && (
                 <input
-                  id={ref}
                   type="radio"
+                  className="mt-1 size-4 shrink-0 accent-primary"
                   name={finding.id}
                   checked={selected === ref}
                   disabled={disabled}
                   onChange={() => setSelected(ref)}
                 />
               )}
-              <div>
-                {conflict ? <label htmlFor={ref}>{text}</label> : <p>{text}</p>}
-                <time dateTime={date}>{new Date(date).toLocaleDateString("it-IT")} · {ref.slice(0, 8)}</time>
-              </div>
-            </div>
-          ))}
-        </fieldset>
-        <div className="night-proposal" aria-live="polite">
-          <h3 className="mb-1 font-medium">Testo della nota</h3>
-          <p>{conflict && !choice
-            ? "Scegli l’informazione valida. Tutti i ricordi di origine verranno conservati."
-            : choice ? confirmedFact(choice.text) : finding.proposal}</p>
-        </div>
-        <div className="night-review-actions">
-          <Button
-            disabled={disabled || (conflict && !choice)}
-            onClick={() => run((api) => conflict ? api.apply(finding.id, selected) : api.apply(finding.id))}
-          >
-            Salva come nota separata
-          </Button>
-          <Button variant="outline" disabled={disabled} onClick={() => run((api) => api.dismiss(finding.id))}>
-            Scarta
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+              <span className="min-w-0">
+                {text}
+                <time className="block text-sm text-muted-foreground" dateTime={date} title={ref}>{dayFormat.format(new Date(date))}</time>
+              </span>
+            </Row>
+          );
+        })}
+      </fieldset>
+      <p className="max-w-[65ch] text-[15px] leading-6 text-muted-foreground" aria-live="polite">
+        {conflict && !choice ? "Scegli una riga per vedere la nota." : <>Nota: <span className="text-foreground">{note}</span></>}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          disabled={disabled || (conflict && !choice)}
+          onClick={() => run((api) => conflict ? api.apply(finding.id, selected) : api.apply(finding.id))}
+        >
+          Salva la nota
+        </Button>
+        <Button size="sm" variant="ghost" disabled={disabled} onClick={() => run((api) => api.dismiss(finding.id))}>
+          Scarta
+        </Button>
+      </div>
+    </article>
   );
 }

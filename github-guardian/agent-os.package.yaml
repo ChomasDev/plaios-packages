@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: github-guardian
 name: GitHub Guardian
-version: 0.1.0
+version: 0.1.1
 description: Read-only GitHub Actions monitoring with failure and recovery history
 interfaces:
   - id: github-guardian.input

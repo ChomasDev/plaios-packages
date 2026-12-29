@@ -1,29 +1,29 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   ConfigurationEditor,
+  Empty,
+  Input,
   InstanceSummary,
   MicrofrontendFrame,
+  Notice,
+  Select,
   type MicrofrontendProps,
 } from "@plaios/microfrontend";
+
 import type {
-  HomeAssistantAction,
   HomeAssistantControlInput,
   HomeAssistantDashboard,
   HomeAssistantEntity,
 } from "../../src/index.js";
-import { CameraCard } from "./chat/camera-card.js";
+import { CameraGrid } from "./chat/camera-grid.js";
+import { DeviceList } from "./chat/device-list.js";
 import { HomeCameras } from "./chat/home-cameras.js";
 import { HomeDevices } from "./chat/home-devices.js";
-import { reading } from "./chat/readings.js";
+import { DOMAIN_LABELS } from "./chat/readings.js";
+import { message } from "./chat/select.js";
 import type { HomeAssistantData } from "./chat/types.js";
 import { HOME_CAMERAS_OPENUI, HOME_DEVICES_OPENUI } from "./openui.js";
 
@@ -32,344 +32,175 @@ export const openui = [
   { ...HOME_DEVICES_OPENUI, component: HomeDevices },
 ];
 
-const domainLabels: Record<string, string> = {
-  light: "Lights",
-  switch: "Switches",
-  fan: "Fans",
-  cover: "Covers",
-  lock: "Locks",
-  climate: "Climate",
-  scene: "Scenes",
-  script: "Scripts",
-  input_boolean: "Helpers",
-  media_player: "Media",
-  camera: "Cameras",
-  sensor: "Sensors",
-  binary_sensor: "Detectors",
-};
+const ALL_KINDS = "all";
+const time = new Intl.DateTimeFormat("it-IT", { hour: "2-digit", minute: "2-digit" });
 
-export default function HomeAssistantAction({
-  component,
-  data,
-  onSaveConfig,
-}: MicrofrontendProps<HomeAssistantData>) {
+export default function HomeAssistantAction({ component, data, onSaveConfig }: MicrofrontendProps<HomeAssistantData>) {
   const [dashboard, setDashboard] = useState<HomeAssistantDashboard | undefined>(data);
   const [search, setSearch] = useState("");
-  const [domain, setDomain] = useState("all");
-  const [busy, setBusy] = useState<string>();
+  const [kind, setKind] = useState(ALL_KINDS);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const entities = dashboard?.entities ?? [];
+  const query = search.trim().toLowerCase();
+  const shown = entities.filter((entity) => (kind === ALL_KINDS || entity.domain === kind) && matches(entity, query));
+  const cameras = shown.filter(({ domain }) => domain === "camera");
+  const groups = groupDevices(shown.filter(({ domain }) => domain !== "camera"));
 
   useEffect(() => setDashboard(data), [data]);
 
-  const domains = useMemo(
-    () => [...new Set((dashboard?.entities ?? []).map((entity) => entity.domain))],
-    [dashboard?.entities],
-  );
-  const entities = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return (dashboard?.entities ?? []).filter((entity) =>
-      (domain === "all" || entity.domain === domain) &&
-      (!query || `${entity.name} ${entity.entityId} ${entity.state}`.toLowerCase().includes(query)),
-    );
-  }, [dashboard?.entities, domain, search]);
-
-  async function refresh(): Promise<void> {
+  async function refresh() {
     if (!data?.actions.refresh) return;
-    setBusy("refresh");
+
+    setRefreshing(true);
     setError("");
+
     try {
       setDashboard(await data.actions.refresh());
     } catch (reason) {
       setError(message(reason));
     } finally {
-      setBusy(undefined);
+      setRefreshing(false);
     }
   }
 
-  async function control(input: HomeAssistantControlInput): Promise<void> {
-    if (!data?.actions.control) return;
-    setBusy(input.entityId ?? undefined);
-    setError("");
-    try {
-      setDashboard(await data.actions.control(input));
-    } catch (reason) {
-      setError(message(reason));
-    } finally {
-      setBusy(undefined);
-    }
+  async function control(input: HomeAssistantControlInput) {
+    const next = await data!.actions.control(input);
+    setDashboard(next);
+
+    return next;
   }
 
-  const online = dashboard?.entities.filter((entity) => entity.available).length ?? 0;
-  const active = dashboard?.entities.filter(isActive).length ?? 0;
+  const refreshButton = (
+    <Button variant={dashboard?.connected ? "ghost" : "outline"} disabled={refreshing || !data?.actions.refresh} onClick={() => void refresh()}>
+      {refreshing ? "Aggiornamento…" : "Aggiorna"}
+    </Button>
+  );
 
   return (
     <MicrofrontendFrame
       component={component}
       title="Home Assistant"
-      description="A live control surface for the entities exposed by your Home Assistant instance. Credentials remain in the PLAIOS runtime."
+      description="Guarda le telecamere e comanda i dispositivi di casa."
     >
-      <div className="ha-stack">
-        <section className="ha-overview">
-          <div className="ha-overview-copy">
-            <div className="ha-status-line">
-              <Badge variant={dashboard?.connected ? "success" : "outline"}>
-                {dashboard?.connected ? "Connected" : "Offline"}
-              </Badge>
-              <span className="ha-endpoint">{dashboard?.baseUrl ?? "Waiting for configuration"}</span>
-            </div>
-            <h2>Your home, in one place.</h2>
-            <p>Devices and available controls are discovered from Home Assistant on every refresh.</p>
+      <div className="@container space-y-10">
+        {!dashboard ? <Notice>Collega Home Assistant nelle impostazioni per vedere i tuoi dispositivi.</Notice> : null}
+        {dashboard && !dashboard.connected ? (
+          <div className="space-y-3">
+            <Notice tone="error">
+              Home Assistant non risponde. Controlla indirizzo e token nelle impostazioni.
+              {dashboard.error ? <span className="block">{dashboard.error}</span> : null}
+            </Notice>
+            {refreshButton}
           </div>
-          <div className="ha-metrics">
-            <Metric value={String(dashboard?.entities.length ?? 0).padStart(2, "0")} label="Entities" />
-            <Metric value={String(online).padStart(2, "0")} label="Online" />
-            <Metric value={String(active).padStart(2, "0")} label="Active" />
-          </div>
-        </section>
-
-        {dashboard?.error || error ? (
-          <div className="ha-error" role="alert">{error || dashboard?.error}</div>
         ) : null}
-
-        <section className="ha-toolbar" aria-label="Entity controls">
-          <label className="ha-search">
-            <span aria-hidden="true">⌕</span>
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search entity or room…"
-              aria-label="Search Home Assistant entities"
-            />
-          </label>
-          <div className="ha-filters" role="group" aria-label="Entity domain">
-            <Filter active={domain === "all"} onClick={() => setDomain("all")}>All</Filter>
-            {domains.map((item) => (
-              <Filter key={item} active={domain === item} onClick={() => setDomain(item)}>
-                {domainLabels[item] ?? item}
-              </Filter>
-            ))}
-          </div>
-          <Button variant="outline" onClick={refresh} disabled={busy === "refresh" || !data?.actions.refresh}>
-            {busy === "refresh" ? "Refreshing…" : "Refresh"}
-          </Button>
-        </section>
+        {error ? <Notice tone="error">Aggiornamento non riuscito. {error}</Notice> : null}
 
         {entities.length ? (
-          <div className="ha-grid">
-            {entities.map((entity) => (
-              <EntityCard
-                key={entity.entityId}
-                entity={entity}
-                snapshot={data?.queries?.snapshot}
-                busy={busy === entity.entityId}
-                onControl={control}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="ha-empty">
-            <span>{dashboard?.connected ? "No entities match this view." : "Connect Home Assistant to discover your devices."}</span>
-          </div>
-        )}
+          <>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="search"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Cerca un dispositivo o una stanza"
+                  aria-label="Cerca tra i dispositivi"
+                  className="flex-1 basis-60"
+                />
+                <Select
+                  aria-label="Tipo di dispositivo"
+                  value={kind}
+                  onChange={(event) => setKind(event.target.value)}
+                  className="w-auto flex-1 basis-40 @lg:max-w-56"
+                >
+                  <option value={ALL_KINDS}>Tutti i tipi</option>
+                  {kindsOf(entities).map((domain) => <option key={domain} value={domain}>{kindLabel(domain)}</option>)}
+                </Select>
+                {refreshButton}
+              </div>
+              <p className="text-sm text-muted-foreground">{summary(entities, dashboard?.updatedAt)}</p>
+            </div>
 
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-          <ConfigurationEditor component={component} onSaveConfig={onSaveConfig} />
-          <div className="space-y-5">
-            <Card>
-              <CardHeader>
-                <CardTitle>Live connection</CardTitle>
-                <CardDescription>The access token is resolved server-side and never sent to this screen.</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3 text-sm">
-                <Row label="Status" value={dashboard?.connected ? "Connected" : "Unavailable"} />
-                <Row label="Last sync" value={formatTime(dashboard?.updatedAt)} />
-                <Row label="Domains" value={domains.join(", ") || "Not resolved"} />
-              </CardContent>
-            </Card>
-            <InstanceSummary component={component} />
-          </div>
-        </div>
+            {cameras.length ? (
+              <Group title="Telecamere">
+                <div className="pt-2"><CameraGrid cameras={cameras} data={data} /></div>
+              </Group>
+            ) : null}
+
+            {groups.length ? (
+              <div className="grid items-start gap-x-16 gap-y-10 @4xl:grid-cols-2">
+                {groups.map(({ title, devices }) => (
+                  <Group key={title} title={title}>
+                    <DeviceList devices={devices} control={data ? control : undefined} />
+                  </Group>
+                ))}
+              </div>
+            ) : null}
+
+            {shown.length ? null : <Empty title="Nessun dispositivo trovato">Prova con un’altra parola o scegli “Tutti i tipi”.</Empty>}
+          </>
+        ) : null}
+
+        {dashboard?.connected && !entities.length ? (
+          <Empty title="Nessun dispositivo" action={refreshButton}>
+            Home Assistant risponde, ma non espone dispositivi dei tipi scelti nelle impostazioni.
+          </Empty>
+        ) : null}
+
+        <ConfigurationEditor component={component} onSaveConfig={onSaveConfig} />
+        <InstanceSummary component={component} />
       </div>
     </MicrofrontendFrame>
   );
 }
 
-function EntityCard({
-  entity,
-  snapshot,
-  busy,
-  onControl,
-}: {
-  entity: HomeAssistantEntity;
-  snapshot?: NonNullable<HomeAssistantData["queries"]>["snapshot"];
-  busy: boolean;
-  onControl(input: HomeAssistantControlInput): Promise<void>;
-}) {
-  const [value, setValue] = useState(entitySetting(entity));
-  const [option, setOption] = useState(entity.state);
-
-  useEffect(() => {
-    setValue(entitySetting(entity));
-    setOption(entity.state);
-  }, [entity]);
-
-  const send = (action: HomeAssistantAction, nextValue: number | null = null, nextOption: string | null = null) =>
-    onControl({ entityId: entity.entityId, action, value: nextValue, option: nextOption });
-
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <article className={`ha-entity ${isActive(entity) ? "is-active" : ""} ${!entity.available ? "is-unavailable" : ""}`}>
-      <header>
-        <div className="ha-device-icon" aria-hidden="true">{domainIcon(entity.domain)}</div>
-        <div className="ha-entity-title">
-          <h3>{entity.name}</h3>
-          <p>{entity.entityId}</p>
-        </div>
-        <span className="ha-state">{busy ? "Working…" : entity.state}</span>
-      </header>
-      <div className="ha-entity-body">
-        {entity.domain === "camera" ? <CameraPreview entity={entity} snapshot={snapshot} /> : null}
-        <EntityControls entity={entity} value={value} option={option} busy={busy} setValue={setValue} setOption={setOption} send={send} />
-      </div>
-      <footer>
-        <span>{domainLabels[entity.domain] ?? entity.domain}</span>
-        <span>{entity.available ? `Updated ${relativeTime(entity.lastChanged)}` : "Unavailable"}</span>
-      </footer>
-    </article>
+    <section className="min-w-0">
+      <h2 className="pb-1 text-[17px] leading-6 font-semibold tracking-[-0.015em]">{title}</h2>
+      {children}
+    </section>
   );
 }
 
-function EntityControls({
-  entity,
-  value,
-  option,
-  busy,
-  setValue,
-  setOption,
-  send,
-}: {
-  entity: HomeAssistantEntity;
-  value: number;
-  option: string;
-  busy: boolean;
-  setValue(value: number): void;
-  setOption(value: string): void;
-  send(action: HomeAssistantAction, value?: number | null, option?: string | null): Promise<void>;
-}) {
-  const disabled = busy || !entity.available;
-  if (["light", "switch", "fan", "input_boolean"].includes(entity.domain)) {
-    return <>
-      <button className="ha-primary-control" type="button" disabled={disabled} onClick={() => send(isActive(entity) ? "turn_off" : "turn_on")}>
-        <span className="ha-power" aria-hidden="true">⌁</span>
-        {isActive(entity) ? "Turn off" : "Turn on"}
-      </button>
-      {entity.domain === "light" ? <RangeControl label="Brightness" value={value} suffix="%" disabled={disabled} onChange={setValue} onApply={() => send("set_brightness", value)} /> : null}
-    </>;
-  }
-  if (entity.domain === "cover") {
-    return <>
-      <div className="ha-button-row">
-        <SmallButton disabled={disabled} onClick={() => send("open")}>Open</SmallButton>
-        <SmallButton disabled={disabled} onClick={() => send("stop")}>Stop</SmallButton>
-        <SmallButton disabled={disabled} onClick={() => send("close")}>Close</SmallButton>
-      </div>
-      <RangeControl label="Position" value={value} suffix="%" disabled={disabled} onChange={setValue} onApply={() => send("set_position", value)} />
-    </>;
-  }
-  if (entity.domain === "lock") {
-    return <button className="ha-primary-control" type="button" disabled={disabled} onClick={() => send(entity.state === "locked" ? "unlock" : "lock")}>
-      {entity.state === "locked" ? "Unlock" : "Lock"}
-    </button>;
-  }
-  if (entity.domain === "climate") {
-    return <>
-      <div className="ha-temperature"><span>{entity.currentTemperature ?? "—"}°</span><small>Current</small></div>
-      <RangeControl label="Target" min={5} max={35} step={0.5} value={value} suffix="°" disabled={disabled} onChange={setValue} onApply={() => send("set_temperature", value)} />
-      {entity.hvacModes?.length ? <div className="ha-select-row"><select value={option} onChange={(event) => setOption(event.target.value)} disabled={disabled}>{entity.hvacModes.map((mode) => <option key={mode}>{mode}</option>)}</select><SmallButton disabled={disabled} onClick={() => send("set_hvac_mode", null, option)}>Set mode</SmallButton></div> : null}
-    </>;
-  }
-  if (entity.domain === "media_player") {
-    return <>
-      <button className="ha-primary-control" type="button" disabled={disabled} onClick={() => send(isActive(entity) ? "turn_off" : "turn_on")}>
-        <span className="ha-power" aria-hidden="true">⌁</span>
-        {isActive(entity) ? "Turn off" : "Turn on"}
-      </button>
-      <RangeControl label="Volume" value={value} suffix="%" disabled={disabled} onChange={setValue} onApply={() => send("set_volume", value)} />
-      <div className="ha-button-row">
-        <SmallButton disabled={disabled} onClick={() => send(entity.muted ? "unmute" : "mute")}>{entity.muted ? "Unmute" : "Mute"}</SmallButton>
-        <SmallButton disabled={disabled} onClick={() => send("volume_down")}>Vol −</SmallButton>
-        <SmallButton disabled={disabled} onClick={() => send("volume_up")}>Vol +</SmallButton>
-      </div>
-      <div className="ha-button-row">
-        <SmallButton disabled={disabled} onClick={() => send("media_play")}>Play</SmallButton>
-        <SmallButton disabled={disabled} onClick={() => send("media_pause")}>Pause</SmallButton>
-        <SmallButton disabled={disabled} onClick={() => send("media_stop")}>Stop</SmallButton>
-      </div>
-    </>;
-  }
-  if (entity.domain === "scene" || entity.domain === "script") {
-    return <button className="ha-primary-control" type="button" disabled={disabled} onClick={() => send("activate")}>Activate</button>;
-  }
-  if (entity.domain === "sensor" || entity.domain === "binary_sensor") {
-    return <div className="ha-temperature"><span>{reading(entity)}</span></div>;
-  }
-  if (entity.domain === "camera") return null;
-  return <p className="ha-no-controls">No controls available for this entity.</p>;
+function matches(entity: HomeAssistantEntity, query: string): boolean {
+  return `${entity.name} ${entity.area ?? ""} ${entity.entityId} ${entity.state}`.toLowerCase().includes(query);
 }
 
-function CameraPreview({ entity, snapshot }: { entity: HomeAssistantEntity; snapshot?: NonNullable<HomeAssistantData["queries"]>["snapshot"] }) {
-  const [expanded, setExpanded] = useState(false);
-  return <div className="ha-cams is-single"><CameraCard entity={entity} snapshot={snapshot} index={0} expanded={expanded} onToggle={() => setExpanded(!expanded)} /></div>;
+/** Rooms first, in alphabetical order; devices without a room follow by type. */
+function groupDevices(devices: readonly HomeAssistantEntity[]) {
+  const rooms = [...new Set(devices.flatMap(({ area }) => area ?? []))].sort((left, right) => left.localeCompare(right, "it"));
+  const order = Object.keys(DOMAIN_LABELS);
+  const sorted = [...devices].sort((left, right) => order.indexOf(left.domain) - order.indexOf(right.domain));
+  const kinds = [...new Set(sorted.filter(({ area }) => !area).map(({ domain }) => domain))];
+
+  return [
+    ...rooms.map((room) => ({ title: room, devices: sorted.filter(({ area }) => area === room) })),
+    ...kinds.map((kind) => ({
+      title: kindLabel(kind),
+      devices: sorted.filter(({ area, domain }) => !area && domain === kind),
+    })),
+  ];
 }
 
-function RangeControl({ label, value, suffix, min = 0, max = 100, step = 1, disabled, onChange, onApply }: { label: string; value: number; suffix: string; min?: number; max?: number; step?: number; disabled: boolean; onChange(value: number): void; onApply(): void }) {
-  return <div className="ha-range"><div><span>{label}</span><strong>{value}{suffix}</strong></div><div className="ha-range-controls"><input type="range" min={min} max={max} step={step} value={value} disabled={disabled} onChange={(event) => onChange(Number(event.target.value))} /><button type="button" disabled={disabled} onClick={onApply}>Apply</button></div></div>;
+function kindsOf(entities: readonly HomeAssistantEntity[]): string[] {
+  const present = new Set(entities.map(({ domain }) => domain));
+
+  return [...present].sort((left, right) => kindLabel(left).localeCompare(kindLabel(right), "it"));
 }
 
-function Filter({ active, onClick, children }: { active: boolean; onClick(): void; children: React.ReactNode }) {
-  return <button type="button" className={active ? "is-active" : ""} onClick={onClick}>{children}</button>;
+function kindLabel(domain: string): string {
+  return DOMAIN_LABELS[domain] ?? domain;
 }
 
-function SmallButton({ disabled, onClick, children }: { disabled: boolean; onClick(): void; children: React.ReactNode }) {
-  return <button className="ha-small-button" type="button" disabled={disabled} onClick={onClick}>{children}</button>;
-}
+function summary(entities: readonly HomeAssistantEntity[], updatedAt?: string): string {
+  const offline = entities.filter(({ available }) => !available).length;
+  const parts = [
+    `${entities.length} ${entities.length === 1 ? "dispositivo" : "dispositivi"}`,
+    offline && `${offline} non ${offline === 1 ? "raggiungibile" : "raggiungibili"}`,
+    updatedAt && `aggiornati alle ${time.format(new Date(updatedAt))}`,
+  ];
 
-function Metric({ value, label }: { value: string; label: string }) {
-  return <div><strong>{value}</strong><span>{label}</span></div>;
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return <div className="flex items-start justify-between gap-4"><span className="text-muted-foreground">{label}</span><span className="max-w-52 break-all text-right font-mono text-xs">{value}</span></div>;
-}
-
-function entitySetting(entity: HomeAssistantEntity): number {
-  if (entity.domain === "light") return entity.brightness ?? (isActive(entity) ? 100 : 0);
-  if (entity.domain === "cover") return entity.position ?? 0;
-  if (entity.domain === "climate") return entity.targetTemperature ?? entity.currentTemperature ?? 20;
-  if (entity.domain === "media_player") return entity.volume ?? 20;
-  return 0;
-}
-
-function isActive(entity: HomeAssistantEntity): boolean {
-  return !["off", "closed", "locked", "unavailable", "unknown"].includes(entity.state);
-}
-
-function domainIcon(domain: string): string {
-  return ({ light: "☼", switch: "⏻", fan: "✣", cover: "↕", lock: "◇", climate: "≋", scene: "✦", script: "▶", input_boolean: "◉", media_player: "▣", camera: "◎", sensor: "◔", binary_sensor: "◐" } as Record<string, string>)[domain] ?? "•";
-}
-
-function formatTime(value?: string): string {
-  if (!value) return "Not synced";
-  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(value));
-}
-
-function relativeTime(value: string): string {
-  const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1000));
-  if (seconds < 60) return "now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86_400)}d ago`;
-}
-
-function message(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
+  return parts.filter(Boolean).join(", ");
 }

@@ -1,6 +1,6 @@
 {
   "name": "@plaios/openrouter-api",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "OpenAI/OpenRouter-compatible HTTP input and output with OpenClaw protocol support",
   "keywords": ["plaios", "openai", "openrouter", "openclaw", "api", "input", "output"],
   "private": false,

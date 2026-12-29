@@ -9,6 +9,7 @@ import type {
 import { RESPONSE_STYLE } from "@plaios/voice-profile/profile";
 import { quickHome } from "./home.js";
 import type { LiveResult } from "./session.js";
+import { quickWindow, windowRequest, windowTool, type WindowRequest } from "./window-tool.js";
 
 interface LiveRequest {
   model?: Pick<System2, "processWithFunctions">;
@@ -17,6 +18,8 @@ interface LiveRequest {
   context: string;
   signal: AbortSignal;
   capabilities: ReadonlyMap<string, CapabilityManifest>;
+  /** Titles of the apps the browser of the call can open in a window. */
+  apps?: readonly string[];
   execute(name: string, args: unknown, signal: AbortSignal): Promise<CapabilityResult>;
 }
 
@@ -65,6 +68,8 @@ async function askModel(
 /** The fast path and System 2 use the same scoped catalog and original spoken request. */
 export async function delegateLive(request: LiveRequest): Promise<LiveResult> {
   const calls: string[] = [];
+  const windows: WindowRequest[] = [];
+  const apps = request.apps ?? [];
   const lifetime = new AbortController();
   const signal = AbortSignal.any([
     request.signal,
@@ -73,7 +78,7 @@ export async function delegateLive(request: LiveRequest): Promise<LiveResult> {
   ]);
   let blocked: CapabilityFailure | undefined;
 
-  const definitions = Array.from(request.capabilities, ([name, manifest]) => ({
+  const tools = Array.from(request.capabilities, ([name, manifest]) => ({
     name,
     description: manifest.description,
     inputSchema: manifest.inputSchema,
@@ -96,11 +101,29 @@ export async function delegateLive(request: LiveRequest): Promise<LiveResult> {
     },
   }));
 
-  const home = definitions.find(({ name }) => request.capabilities.get(name)?.id === "home-assistant.control");
+  const windowDefinition: AIExecutableFunctionDefinition = {
+    ...windowTool(apps),
+    strict: true,
+    execute: async (args) => {
+      const wanted = windowRequest(args, apps);
+      if (!wanted) return { success: false, error: { code: "UNKNOWN_APP", message: "There is no app with this title." } };
+
+      windows.push(wanted);
+      return { success: true, data: { shown: wanted.action === "open" } };
+    },
+  };
+  const definitions = apps.length ? [...tools, windowDefinition] : tools;
+  const home = tools.find(({ name }) => request.capabilities.get(name)?.id === "home-assistant.control");
   let answer: string | undefined;
 
   try {
-    if (request.language === "it" && home) {
+    const wanted = quickWindow(request.text, apps);
+    if (wanted) {
+      windows.push(wanted);
+      answer = "Done: it is on the screen now. Confirm in two words.";
+    }
+
+    if (!answer && request.language === "it" && home) {
       answer = await quickHome(request.text, request.context, home.execute);
     }
 
@@ -125,5 +148,5 @@ export async function delegateLive(request: LiveRequest): Promise<LiveResult> {
     return { answer, calls, approval: blocked };
   }
 
-  return { answer: answer ?? "", calls };
+  return { answer: answer ?? "", calls, ...(windows.length ? { windows } : {}) };
 }

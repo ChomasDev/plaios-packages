@@ -12,6 +12,7 @@ import type {
 import { delegateLive } from "./delegate.js";
 import { VoiceProvider, type RealtimeTool, type VoiceSettings } from "./provider.js";
 import { isProfile, type AudioProfile, type VoiceBridge } from "./session.js";
+import { windowApps, windowTool } from "./window-tool.js";
 
 export type { RealtimeTool } from "./provider.js";
 export type { AudioProfile, VoiceBridge } from "./session.js";
@@ -39,6 +40,8 @@ interface Utterance {
 
 interface SessionOrigin {
   capabilities: ReadonlyMap<string, CapabilityManifest>;
+  /** Titles of the apps the browser of this call can open in a window. */
+  apps: readonly string[];
   device?: string;
 }
 
@@ -140,12 +143,12 @@ export class VoiceLiveInput implements InputInterface {
       personal: Boolean(this.owner),
       device: this.device,
       room: this.room,
-      createSession: async (profile?: AudioProfile) => {
-        const { sessionKey, clientSecret } = await this.createSession(profile);
+      createSession: async (profile?: AudioProfile | null, apps?: readonly string[]) => {
+        const { sessionKey, clientSecret } = await this.createSession(profile, apps);
 
         return { sessionKey, clientSecret };
       },
-      connectLive: (sdp, profile?: AudioProfile) => this.connectLive(sdp, profile),
+      connectLive: (sdp, profile?: AudioProfile | null, apps?: readonly string[]) => this.connectLive(sdp, profile, apps),
       delegate: (key, turn, id) => this.delegate(key, turn, id),
       cancel: async (key, turn) => {
         const session = this.sessions.get(key);
@@ -182,29 +185,37 @@ export class VoiceLiveInput implements InputInterface {
     return capabilities;
   }
 
-  async createSession(profile?: AudioProfile) {
+  async createSession(profile?: AudioProfile | null, apps?: readonly string[]) {
     this.provider.validate("realtime");
-    const prepared = await this.prepare(profile);
+    const prepared = await this.prepare(profile, apps);
     const tools: RealtimeTool[] = Array.from(prepared.capabilities, ([name, manifest]) => ({
       type: "function",
       name,
       description: manifest.description,
       parameters: manifest.inputSchema,
     }));
+
+    if (prepared.apps.length) {
+      const { name, description, inputSchema } = windowTool(prepared.apps);
+      tools.push({ type: "function", name, description, parameters: inputSchema });
+    }
+
     const clientSecret = await this.provider.createSession(tools, prepared.instructions, prepared.signal);
 
     return { clientSecret, sessionKey: this.open(prepared), tools };
   }
 
-  private async connectLive(sdp: string, profile?: AudioProfile) {
+  private async connectLive(sdp: string, profile?: AudioProfile | null, apps?: readonly string[]) {
     this.provider.validate("live", sdp);
-    const prepared = await this.prepare(profile);
+    const prepared = await this.prepare(profile, apps);
     const answer = await this.provider.connectLive(sdp, prepared.instructions, prepared.signal);
 
     return { sdp: answer, sessionKey: this.open(prepared) };
   }
 
-  private async prepare(profile?: AudioProfile) {
+  private async prepare(requested?: AudioProfile | null, titles?: readonly string[]) {
+    // An unset argument reaches the host as null, because the bridge speaks JSON.
+    const profile = requested ?? undefined;
     if (profile !== undefined && !isProfile(profile)) {
       throw new Error("Unknown voice profile");
     }
@@ -213,6 +224,7 @@ export class VoiceLiveInput implements InputInterface {
       throw new Error("The voice device is pinned by the host");
     }
 
+    const apps = this.owner ? windowApps(titles) : [];
     const signal = this.lifetime.signal;
     signal.throwIfAborted();
 
@@ -223,11 +235,12 @@ export class VoiceLiveInput implements InputInterface {
       signal,
       device: this.device ?? profile,
       capabilities,
-      instructions: this.provider.prompt(Boolean(this.owner), memories),
+      apps,
+      instructions: this.provider.prompt(Boolean(this.owner), memories, apps),
     };
   }
 
-  private open({ signal, device, capabilities }: SessionOrigin & { signal: AbortSignal }) {
+  private open({ signal, device, capabilities, apps }: SessionOrigin & { signal: AbortSignal }) {
     signal.throwIfAborted();
 
     // The local key is never part of a capability context, model input or memory entry.
@@ -238,6 +251,7 @@ export class VoiceLiveInput implements InputInterface {
       id: `voice-live-${randomUUID()}`,
       device,
       capabilities,
+      apps,
       timer,
       cancelledThrough: 0,
       history: "",
@@ -352,11 +366,12 @@ export class VoiceLiveInput implements InputInterface {
       context: utterance.context,
       signal: utterance.abort.signal,
       capabilities: session.capabilities,
+      apps: session.apps,
       execute: (name, args, signal) => this.execute(session, utterance, name, args, signal),
     });
 
     if (containsMedia(result.answer)) {
-      return { answer: "The result contains media that cannot be read aloud.", calls: result.calls };
+      return { ...result, answer: "The result contains media that cannot be read aloud." };
     }
 
     return result;

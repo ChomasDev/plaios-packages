@@ -89,10 +89,12 @@ test("scopes by runtime identity across Telegram senders, web sessions and guest
   assert.deepEqual((await data(tool, "show", "Idee", null, mappedWeb)).open, ["alice's note"]);
 });
 
-test("Main shows only the configured owner's totals and the panel exposes read-only views", async (t) => {
+test("Main shows only the configured owner's totals and the panel exposes only their lists", async (t) => {
   const tool = fixture(t, { ownerId: "alice" });
   assert.equal(tool.manifest.version, "0.1.1");
-  assert.deepEqual(await tool.microfrontendData(), { ownerConfigured: true, lists: [] });
+  const { actions, ...empty } = await tool.microfrontendData();
+  assert.deepEqual(empty, { ownerConfigured: true, lists: [] });
+  assert.deepEqual(Object.keys(actions), ["refresh", "edit"]);
   await data(tool, "add", "Spesa", ["pane", "latte"]);
   await data(tool, "complete", "Spesa", ["latte"]);
   await data(tool, "add", "Spesa", ["privato"], { userId: "bob" });
@@ -110,10 +112,9 @@ test("Main shows only the configured owner's totals and the panel exposes read-o
     { label: "Completate", value: 1 },
   ]);
   assert.doesNotMatch(JSON.stringify(main), /Spesa|pane|latte|privato|anonima/);
-  assert.deepEqual(await tool.microfrontendData({ userId: "bob" }), {
-    ownerConfigured: true,
-    lists: [{ listName: "Spesa", open: ["pane"], completed: ["latte"] }],
-  });
+  assert.deepEqual((await tool.microfrontendData({ userId: "bob" })).lists, [
+    { listName: "Spesa", open: ["pane"], completed: ["latte"] },
+  ]);
   const english = await tool.mainSummary({ userId: "alice", locale: "en" });
   assert.equal(english.title, "Personal lists");
   assert.equal(english.metrics[1].label, "Open");

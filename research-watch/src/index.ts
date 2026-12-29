@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type {
   Capability, CapabilityCatalog, CapabilityExecutionContext, CapabilityResult,
   Database, DatabaseRecord, DatabaseStructure, EventBus, InputInterface, InputListener,
-  MainContext, MainContributor, MainSummary,
+  HomeContext, HomeContributor, HomeItem, MainContext, MainContributor, MainSummary,
 } from "@plaios/core/domain";
 import {
   docs, manifest, maxMinutes, maxTopics, minMinutes, validFields,
@@ -32,6 +32,7 @@ interface State extends DatabaseRecord {
 
 const minute = 60_000;
 const alertCooldown = 30 * minute;
+const newsAge = 3 * 24 * 60 * minute;
 const structure: DatabaseStructure = {
   tables: {
     research: {
@@ -67,7 +68,7 @@ function visible({ seen, ...topic }: StoredTopic): Topic {
   return topic;
 }
 
-export class ResearchWatch implements InputInterface, Capability<ResearchInput, ResearchOutput>, MainContributor {
+export class ResearchWatch implements InputInterface, Capability<ResearchInput, ResearchOutput>, MainContributor, HomeContributor {
   readonly channel = "research-watch";
   readonly manifest = manifest;
   private readonly database: Database;
@@ -373,6 +374,29 @@ export class ResearchWatch implements InputInterface, Capability<ResearchInput, 
       ],
       items: items.sort((a, b) => a.status.localeCompare(b.status)).slice(0, 5),
     };
+  }
+
+  async homeItems({ userId, signal }: HomeContext): Promise<HomeItem[]> {
+    if (!this.ownerId || userId !== this.ownerId || signal?.aborted) return [];
+
+    const { topics } = await this.read();
+
+    return topics.flatMap(({ id, topic, sources }) => {
+      const fresh = sources.filter(({ foundAt }) => Date.now() - foundAt < newsAge);
+      const [latest] = fresh;
+      if (!latest) return [];
+
+      return [{
+        // A later search with new sources is news again.
+        id: `${id}-${latest.foundAt}`,
+        kind: "news" as const,
+        title: fresh.length === 1 ? latest.title : `${fresh.length} fonti nuove su ${topic}`,
+        detail: fresh.length === 1 ? topic : fresh.slice(0, 3).map(({ title }) => title).join(" · ").slice(0, 300),
+        at: new Date(latest.foundAt).toISOString(),
+        ...(fresh.length === 1 ? { url: latest.url } : {}),
+        prompt: `Riassumi le novità su ${topic} dalle fonti salvate in Research Watch.`,
+      }];
+    });
   }
 
   private async snapshot() {

@@ -1,9 +1,18 @@
 # Live Voice input
 
-Open Live Voice in the authenticated PLAIOS dashboard over HTTPS or localhost.
-Choose a microphone, speaker and display profile, then select **Start talking**.
-The browser sends microphone audio to OpenAI over WebRTC and plays an AI-generated
+Open PLAIOS over HTTPS or localhost and press the voice button in the corner of any
+page. The call stays open in a small window while you use the rest. Drag the window
+anywhere, or move it out of the page into a browser window of its own: the call goes
+on. The browser sends microphone audio to OpenAI over WebRTC and plays an AI-generated
 voice. The long-lived API key stays on the server.
+
+Ask to see something and the app opens next to the call: “Apri le automazioni”, “Fammi
+vedere le telecamere del giardino”, “Chiudi le liste”. The model can only open or close
+the apps listed by the page. It cannot press anything inside them.
+
+The page of the plugin, **Voce dal vivo**, chooses microphone, speaker and display
+profile for this browser. **Prova la voce** starts a call there and shows the whole
+transcript.
 
 | Setting | Environment | Use |
 | --- | --- | --- |
@@ -45,7 +54,7 @@ device selection below.
 
 ## Pair a display
 
-In **Audio profile for displays**, select the device you are using before
+In **Dispositivo per gli schermi**, select the device you are using before
 starting the conversation. The choice is stored in this browser. Use the same
 channel, device and room when pairing the display.
 
@@ -68,6 +77,11 @@ The display capability decides where to present the content and whether
 a spoken request explicitly authorizes using a shared TV.
 
 ## Host contract and privacy
+
+The web module exports `startCall` besides the page. The host uses it to draw the call
+in its own window. The titles of the installed apps reach the voice model as the
+choices of the `plaios_window` tool. With Realtime the browser runs that tool. With
+GPT-Live the delegated answer carries the windows to open.
 
 The host injects `ownerId` and a protected `CapabilityCatalog` through the
 required `discovery` service. `memory`, `system2` and `env` are optional.

@@ -1,8 +1,13 @@
 "use client";
 
 import {
-  Badge, Card, CardContent, CardHeader, CardTitle, ConfigurationEditor,
-  MicrofrontendFrame, type MicrofrontendProps,
+  CardDescription,
+  CardTitle,
+  ConfigurationEditor,
+  Facts,
+  InstanceSummary,
+  MicrofrontendFrame,
+  type MicrofrontendProps,
 } from "@plaios/microfrontend";
 
 interface Settings {
@@ -15,43 +20,39 @@ export default function TelegramMediaPage({ component, data, onSaveConfig }: Mic
   return (
     <MicrofrontendFrame
       component={component}
-      title="Telegram attachments"
-      description="Deliver files on request in your private Telegram conversation. The agent replies separately in text."
+      title="Allegati su Telegram"
+      description="Chiedi un file nella tua chat privata con il bot e PLAIOS te lo manda."
     >
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="space-y-10">
+        <section className="grid gap-x-8 gap-y-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+          <div className="space-y-1">
+            <CardTitle className="flex items-center gap-2.5">
+              <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${data ? "bg-success" : "bg-input"}`} />
+              {data ? "Configurato" : "Non attivo"}
+            </CardTitle>
+            <CardDescription>
+              {data
+                ? "Prova a scrivere al bot “Mandami la lista della spesa in un file di testo”."
+                : "Usa lo stesso token e lo stesso ID chat dell’ingresso Telegram. Se sono già nelle variabili d’ambiente, basta attivare il plugin."}
+            </CardDescription>
+          </div>
+          {data ? (
+            <Facts
+              items={[
+                { label: "Testi scritti al momento", value: `TXT, MD o CSV fino a ${data.inlineBytes / 1_024} KB` },
+                { label: "Foto pronte", value: "JPEG o PNG fino a 10 MB" },
+                { label: "Video e documenti pronti", value: "MP4, PDF, TXT, MD o CSV fino a 50 MB" },
+                {
+                  label: "Cartella dei file pronti",
+                  value: <code className="font-mono text-[13px] font-normal">{data.outboxDirectory}/</code>,
+                },
+                { label: "Tempo massimo", value: `${(data.timeoutMs / 1_000).toLocaleString("it-IT")} secondi` },
+              ]}
+            />
+          ) : null}
+        </section>
         <ConfigurationEditor component={component} onSaveConfig={onSaveConfig} />
-        <Card className="self-start">
-          <CardHeader>
-            <div className="flex items-center justify-between gap-3">
-              <CardTitle>Delivery</CardTitle>
-              <Badge variant={data ? "success" : "outline"}>{data ? "Configured" : "Setup required"}</Badge>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4 text-sm">
-            <p>Keep the bot token and chat ID in the same environment variables as the Telegram input.</p>
-            {data && (
-              <dl className="space-y-3">
-                <div>
-                  <dt className="text-muted-foreground">Export folder</dt>
-                  <dd className="break-all font-mono">{data.outboxDirectory}/</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Generated in memory</dt>
-                  <dd>TXT, MD or CSV up to {data.inlineBytes / 1024} KiB</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Prepared exports</dt>
-                  <dd>JPEG or PNG up to 10 MB</dd>
-                  <dd>MP4, PDF, TXT, MD or CSV up to 50 MB</dd>
-                </div>
-                <div>
-                  <dt className="text-muted-foreground">Timeout</dt>
-                  <dd>{data.timeoutMs / 1000} seconds</dd>
-                </div>
-              </dl>
-            )}
-          </CardContent>
-        </Card>
+        <InstanceSummary component={component} />
       </div>
     </MicrofrontendFrame>
   );

@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: events-local
-name: Local events
-version: 0.1.0
+name: Eventi locali
+version: 0.1.1
 description: In-memory application events and a private activity log for a PLAIOS runtime
 interfaces:
   - id: events-local.events

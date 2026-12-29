@@ -1,6 +1,6 @@
 {
   "name": "@plaios/agent-budget",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Track private agent usage, configurable cost estimates and plugin performance",
   "keywords": ["plaios", "capability", "action", "budget", "usage", "performance"],
   "plaios": {

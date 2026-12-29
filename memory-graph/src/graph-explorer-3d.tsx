@@ -6,14 +6,18 @@ import ForceGraph3D, {
   type LinkObject,
   type NodeObject,
 } from "react-force-graph-3d";
+import { prefersCalm, useGraphColors } from "./graph-colors.js";
 import { Control } from "./graph-controls.js";
 import {
   buildThreeGraphData,
+  typeName,
   type GraphEdgeDto,
   type GraphNodeDto,
   type ThreeGraphLink,
   type ThreeGraphNode,
 } from "./graph-view-model.js";
+
+const LAYOUT_TICKS = 260;
 
 type GraphNode = NodeObject<ThreeGraphNode>;
 type GraphLink = LinkObject<ThreeGraphNode, ThreeGraphLink>;
@@ -35,15 +39,17 @@ export function GraphExplorer3D({
   edgeMode: "context" | "all";
   selectedId?: string;
   onSelect: (id?: string) => void;
-  /** Only the graph: no axis, buttons or status, for borderless placements like the PLAIOS canvas. */
+  /** Only the graph: no buttons or status, for borderless placements like the PLAIOS canvas. */
   bare?: boolean;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<ForceGraphMethods<ThreeGraphNode, ThreeGraphLink> | undefined>(undefined);
   const didFitRef = useRef(false);
-  const [size, setSize] = useState({ width: 1, height: 1 });
+  const [size, setSize] = useState<{ width: number; height: number }>();
   const [hoveredId, setHoveredId] = useState<string>();
   const [settled, setSettled] = useState(false);
+  const colors = useGraphColors();
+  const [calm] = useState(prefersCalm);
   const graphData = useMemo(() => buildThreeGraphData(nodes, edges), [edges, nodes]);
   const nodeTypeById = useMemo(
     () => new Map(graphData.nodes.map(({ id, type }) => [id, type])),
@@ -122,14 +128,21 @@ export function GraphExplorer3D({
     [hoveredId, selectedId],
   );
 
+  const width = size?.width ?? 0;
+  const fit = useCallback(
+    (duration: number) => {
+      graphRef.current?.zoomToFit(calm ? 0 : duration, Math.min(72, width / 12), isNodeVisible);
+    },
+    [calm, isNodeVisible, width],
+  );
+
   useEffect(() => {
     if (!normalized) return;
-    const timeout = window.setTimeout(
-      () => graphRef.current?.zoomToFit(500, 96, isNodeVisible),
-      120,
-    );
+
+    const timeout = window.setTimeout(() => fit(500), 120);
+
     return () => window.clearTimeout(timeout);
-  }, [isNodeVisible, normalized, visibleIds]);
+  }, [fit, normalized, visibleIds]);
 
   function focusNode(node: GraphNode) {
     const id = String(node.id);
@@ -143,13 +156,14 @@ export function GraphExplorer3D({
         ? { x: point.x * ratio, y: point.y * ratio, z: point.z * ratio }
         : { x: 0, y: 0, z: distance },
       point,
-      650,
+      calm ? 0 : 650,
     );
   }
 
   return (
     <div ref={frameRef} className="graph-explorer graph-explorer-3d relative size-full">
-      <ForceGraph3D<ThreeGraphNode, ThreeGraphLink>
+      {/* The first zoom-to-fit needs the real size, so the graph waits for it. */}
+      {size ? <ForceGraph3D<ThreeGraphNode, ThreeGraphLink>
         ref={graphRef}
         graphData={graphData}
         width={size.width}
@@ -158,20 +172,22 @@ export function GraphExplorer3D({
         showNavInfo={false}
         nodeId="id"
         nodeVal={(node) => node.val * (String(node.id) === selectedId ? 1.8 : String(node.id) === hoveredId ? 1.3 : 1)}
-        nodeColor={(node) => String(node.id) === selectedId ? "#34d399" : String(node.id) === hoveredId ? "#e2e8f0" : node.color}
-        nodeLabel={(node) => `<div class="graph-node-tooltip"><b>${escapeHtml(node.label)}</b><span>${escapeHtml(node.type)} · ${escapeHtml(String(node.id))}</span></div>`}
+        nodeColor={(node) => String(node.id) === selectedId ? colors.accent : String(node.id) === hoveredId ? colors.text : node.color}
+        nodeLabel={(node) => `<div class="graph-node-tooltip"><b>${escapeHtml(node.label)}</b><span>${escapeHtml(typeName(node.type))}</span></div>`}
         nodeVisibility={isNodeVisible}
         nodeOpacity={0.92}
         nodeResolution={8}
         linkVisibility={isLinkVisible}
-        linkColor={(link) => isFocusedLink(link) ? "#34d399" : "#64748b"}
+        linkColor={(link) => isFocusedLink(link) ? colors.accent : colors.link}
         linkWidth={(link) => isFocusedLink(link) ? 1.6 : Math.max(0.65, link.weight * 0.9)}
         linkOpacity={edgeMode === "all" ? 0.58 : 0.82}
         enableNodeDrag
         enableNavigationControls
         d3AlphaDecay={0.028}
         d3VelocityDecay={0.32}
-        cooldownTicks={260}
+        warmupTicks={calm ? LAYOUT_TICKS : 0}
+        // At least one: the renderer places the nodes on a tick, and the zoom-to-fit needs them in place.
+        cooldownTicks={calm ? 1 : LAYOUT_TICKS}
         onNodeHover={(node) => setHoveredId(node ? String(node.id) : undefined)}
         onNodeClick={focusNode}
         onBackgroundClick={() => onSelect()}
@@ -180,19 +196,31 @@ export function GraphExplorer3D({
           setSettled(true);
           if (!didFitRef.current) {
             didFitRef.current = true;
-            graphRef.current?.zoomToFit(500, 72, isNodeVisible);
+            fit(500);
           }
         }}
-      />
-      {bare ? null : <>
-        <div className="graph-axis" aria-hidden="true"><i className="x" /><i className="y" /><i className="z" /><span>XYZ</span></div>
-        <div className="absolute bottom-3 left-3 z-10 flex gap-1">
-          <Control label="Reheat spatial layout" onClick={() => { setSettled(false); graphRef.current?.d3ReheatSimulation(); }}>RUN</Control>
-          <Control label="Fit visible graph" onClick={() => graphRef.current?.zoomToFit(450, 72, isNodeVisible)}>FIT</Control>
-          <Control label="Reset camera" onClick={() => graphRef.current?.cameraPosition({ x: 0, y: 0, z: 420 }, { x: 0, y: 0, z: 0 }, 450)}>0</Control>
+      /> : null}
+      {bare ? null : (
+        <div className="absolute bottom-3 left-3 z-10 flex items-center gap-1.5">
+          {calm ? null : (
+            <Control
+              label="Ridisponi il grafo"
+              icon="arrange"
+              onClick={() => {
+                setSettled(false);
+                graphRef.current?.d3ReheatSimulation();
+              }}
+            />
+          )}
+          <Control label="Mostra tutto il grafo" icon="fit" onClick={() => fit(450)} />
+          <Control
+            label="Torna al centro"
+            icon="center"
+            onClick={() => graphRef.current?.cameraPosition({ x: 0, y: 0, z: 420 }, { x: 0, y: 0, z: 0 }, calm ? 0 : 450)}
+          />
+          {settled ? null : <span className="ml-1.5 text-sm text-muted-foreground">Dispongo i nodi…</span>}
         </div>
-        <div className="graph-spatial-status"><span className={settled ? "settled" : ""} />{settled ? "SIMULATION STABLE" : "SOLVING 3D LAYOUT"}</div>
-      </>}
+      )}
     </div>
   );
 }

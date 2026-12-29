@@ -1,6 +1,6 @@
 {
   "name": "@plaios/telegram",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Conversational Telegram input, streaming replies and progress updates for PLAIOS",
   "keywords": [
     "plaios",

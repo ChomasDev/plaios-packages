@@ -4,6 +4,9 @@ import type {
   CapabilityResult,
   Database,
   DatabaseStructure,
+  HomeContext,
+  HomeContributor,
+  HomeItem,
   MainContext,
   MainContributor,
   MainSummary,
@@ -25,6 +28,11 @@ import { reportFor } from "./report.js";
 export type {
   AgentBudgetOptions, BudgetDashboard, BudgetData, BudgetInput, BudgetSettings, Period, UsageReport,
 } from "./contracts.js";
+
+const alertTitles: Record<string, string> = {
+  "Monthly token threshold reached": "Soglia mensile di token raggiunta",
+  "Monthly estimated cost threshold reached": "Soglia di spesa mensile stimata raggiunta",
+};
 
 const structure: DatabaseStructure = {
   tables: {
@@ -51,7 +59,7 @@ const orderBy = [
   { field: "id", direction: "desc" },
 ] as const;
 
-export class AgentBudgetCapability implements Capability<BudgetInput, UsageReport>, MainContributor {
+export class AgentBudgetCapability implements Capability<BudgetInput, UsageReport>, MainContributor, HomeContributor {
   readonly manifest = manifest;
   private readonly database: Database;
   private readonly owner?: string;
@@ -166,6 +174,21 @@ export class AgentBudgetCapability implements Capability<BudgetInput, UsageRepor
     };
   }
 
+  async homeItems({ userId, signal }: HomeContext): Promise<HomeItem[]> {
+    const owner = ownerKey(userId);
+    if (!owner || signal?.aborted) return [];
+
+    const { report } = await this.dashboard(owner, "month");
+
+    return report.month.alerts.map((alert) => ({
+      // Dismissing it is for this month; next month it is news again.
+      id: `${report.from.slice(0, 7)} ${alert}`,
+      kind: "news" as const,
+      title: alertTitles[alert] ?? alert,
+      detail: "Le richieste continuano a funzionare: è solo un avviso.",
+    }));
+  }
+
   async mainSummary({ userId, signal, locale }: MainContext): Promise<MainSummary> {
     signal?.throwIfAborted();
     const title = "Agent Budget";
@@ -188,10 +211,6 @@ export class AgentBudgetCapability implements Capability<BudgetInput, UsageRepor
     });
 
     if (locale === "it") {
-      const titles: Record<string, string> = {
-        "Monthly token threshold reached": "Soglia mensile di token raggiunta",
-        "Monthly estimated cost threshold reached": "Soglia di spesa mensile stimata raggiunta",
-      };
       const description = report.atRetentionLimit ? "Mese in corso · limite di conservazione raggiunto."
         : status === "idle" ? "Avvia una conversazione per vedere i consumi."
         : "Consumi del mese in corso (UTC).";
@@ -208,7 +227,7 @@ export class AgentBudgetCapability implements Capability<BudgetInput, UsageRepor
           { label: "Turni con token stimati", value: estimatedTurns },
           { label: "Turni senza costo noto", value: unpricedTurns },
         ],
-        items: alerts.map((id) => ({ id, title: titles[id] ?? id, status: "attention" })),
+        items: alerts.map((id) => ({ id, title: alertTitles[id] ?? id, status: "attention" })),
       };
     }
 

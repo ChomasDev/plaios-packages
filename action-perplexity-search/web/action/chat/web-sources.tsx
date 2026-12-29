@@ -7,26 +7,25 @@ export interface SearchBridge { queries?: { search(id: string): Promise<StoredSe
 
 type Load = { state: "loading" } | { state: "ready"; search: StoredSearch } | { state: "missing" } | { state: "error"; message: string };
 
-/** The sources of one search as a sideways row of cards; the model passes only the search id. */
+/** The sources of one search in a sideways row; the model passes only the search id. */
 export function WebSources({ data, args }: MicrofrontendProps<SearchBridge> & { args: { searchId?: string } }) {
   const load = useStoredSearch(args.searchId, data?.queries?.search);
   if (load.state === "loading") return <SourcesSkeleton />;
-  if (load.state === "missing") return <p className="ws-note">These search results are no longer stored.</p>;
-  if (load.state === "error") return <p className="ws-note">Sources unavailable: {load.message}</p>;
+  if (load.state === "missing") return <p className="ws-note">Queste fonti non sono più disponibili.</p>;
+  if (load.state === "error") return <p className="ws-note">Non riesco a caricare le fonti: {load.message}</p>;
   const { search } = load;
-  return <section className="ws-root" aria-label={`Sources for ${search.query}`}>
-    <header className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-      <SearchGlyph />
+  return <section className="ws-root" aria-label={`Fonti per ${search.query}`}>
+    <header className="mb-3 flex items-baseline gap-3 text-sm text-muted-foreground">
       <span className="min-w-0 truncate">{search.query}</span>
-      <span className="shrink-0">· {search.results.length} {search.results.length === 1 ? "source" : "sources"}</span>
+      <span className="shrink-0">{search.results.length} {search.results.length === 1 ? "fonte" : "fonti"}</span>
     </header>
     <SourceRow>
-      {search.results.map((result, index) => <SourceCard key={result.url} result={result} index={index} />)}
+      {search.results.map((result, index) => <Source key={result.url} result={result} index={index} />)}
     </SourceRow>
   </section>;
 }
 
-/** Scrolls sideways; `has-before` / `has-after` fade the edges that still hide cards. */
+/** Scrolls sideways; `has-before` / `has-after` fade the edges that still hide sources. */
 function SourceRow({ children }: { children: ReactNode }) {
   const [edges, setEdges] = useState({ before: false, after: false });
   const measure = useCallback((row: HTMLElement | null) => {
@@ -42,18 +41,17 @@ function SourceRow({ children }: { children: ReactNode }) {
   >{children}</ol>;
 }
 
-function SourceCard({ result, index }: { result: StoredSearch["results"][number]; index: number }) {
+function Source({ result, index }: { result: StoredSearch["results"][number]; index: number }) {
   const host = hostOf(result.url);
-  return <li className="ws-card" style={{ animationDelay: `${Math.min(index, 8) * 45}ms` }}>
-    <a href={result.url} target="_blank" rel="noreferrer noopener" className="flex h-full flex-col gap-2 p-3.5">
-      <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
+  return <li className="ws-source" style={{ animationDelay: `${Math.min(index, 8) * 45}ms` }}>
+    <a href={result.url} target="_blank" rel="noreferrer noopener" className="group flex h-full flex-col gap-1.5 rounded-lg outline-offset-4">
+      <span className="flex items-center gap-2 text-[13px] text-muted-foreground">
         <Favicon host={host} />
-        <span className="min-w-0 flex-1 truncate">{host}</span>
-        <span className="ws-index">{index + 1}</span>
+        <span className="min-w-0 truncate">{host}</span>
       </span>
-      <span className="line-clamp-2 text-sm font-medium leading-snug text-foreground">{result.title}</span>
-      <span className="line-clamp-3 text-xs leading-relaxed text-muted-foreground">{result.snippet}</span>
-      {result.date ? <span className="mt-auto pt-1 text-[11px] text-muted-foreground">{formatDate(result.date)}</span> : null}
+      <span className="line-clamp-2 text-[15px] leading-snug font-medium text-foreground underline-offset-4 group-hover:underline">{result.title}</span>
+      <span className="line-clamp-3 text-sm leading-normal text-muted-foreground">{result.snippet}</span>
+      {result.date ? <span className="text-[13px] text-muted-foreground">{formatDate(result.date)}</span> : null}
     </a>
   </li>;
 }
@@ -66,13 +64,9 @@ function Favicon({ host }: { host: string }) {
 }
 
 function SourcesSkeleton() {
-  return <ol className="ws-row" aria-label="Loading sources">
-    {[0, 1, 2].map((index) => <li key={index} className="ws-card ws-skeleton" />)}
+  return <ol className="ws-row" aria-label="Caricamento delle fonti">
+    {[0, 1, 2].map((index) => <li key={index} className="ws-source ws-skeleton" />)}
   </ol>;
-}
-
-function SearchGlyph() {
-  return <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>;
 }
 
 function useStoredSearch(searchId: string | undefined, search: ((id: string) => Promise<StoredSearch | null>) | undefined): Load {
@@ -98,5 +92,5 @@ function hostOf(url: string): string {
 
 function formatDate(value: string): string {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("it-IT", { day: "numeric", month: "short", year: "numeric" });
 }

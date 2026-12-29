@@ -545,3 +545,20 @@ test("a grant binds the attachment bytes and cannot survive changing or dropping
   assert.equal((await center.authorize(original)).status, "allowed");
   assert.equal((await center.authorize(original)).status, "pending");
 });
+
+test("the owner answers from the home, and the item never shows the arguments", async (t) => {
+  const { center } = fixture(t);
+  await center.authorize(request());
+  const [item] = await center.homeItems(owner);
+
+  assert.equal(item.kind, "todo");
+  assert.equal(item.title, "Approvare: comando sul computer remoto");
+  assert.doesNotMatch(JSON.stringify(item), /example/);
+  assert.deepEqual(await center.homeItems({ userId: "bob" }), []);
+  assert.equal(await center.settleHomeItem({ userId: "bob" }, item.id, "granted"), false);
+  assert.equal(await center.settleHomeItem(owner, item.id), false);
+
+  assert.equal(await center.settleHomeItem(owner, item.id, "granted"), true);
+  assert.deepEqual(await center.homeItems(owner), []);
+  assert.equal((await center.authorize(request())).status, "allowed");
+});

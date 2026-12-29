@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: personal-crm
 name: Personal CRM
-version: 0.1.0
+version: 0.1.1
 description: Private contacts, manual interaction history and dated commitments
 interfaces:
   - id: personal-crm.action

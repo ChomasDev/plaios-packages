@@ -1,33 +1,34 @@
+import { cn } from "@plaios/microfrontend";
+
 import type { HomeAssistantEntity } from "../../../src/index.js";
 import { DeviceControl, DeviceDetail } from "./device-controls.js";
-import { isActive } from "./select.js";
+import { caption } from "./readings.js";
 import type { HomeAssistantData } from "./types.js";
 import { useControl } from "./use-control.js";
 
-const ICONS: Record<string, string> = { light: "☼", switch: "⏻", fan: "✣", cover: "↕", lock: "◇", climate: "≋", scene: "✦", script: "▶", input_boolean: "◉", media_player: "▣", sensor: "◔", binary_sensor: "◐", camera: "◎" };
+interface DeviceTileProps {
+  entity: HomeAssistantEntity;
+  control?: HomeAssistantData["actions"]["control"];
+  showArea?: boolean;
+}
 
-export function DeviceTile({ entity, index, control: controlFn }: { entity: HomeAssistantEntity; index: number; control?: HomeAssistantData["actions"]["control"] }) {
+export function DeviceTile({ entity, control: controlFn, showArea }: DeviceTileProps) {
   const control = useControl(entity, controlFn);
   // Everything below renders the optimistic view, so a toggle never flickers back while Home Assistant catches up.
   const shown = control.view;
-  const active = isActive(shown);
-  return <li className={`ha-tile rise-in${active ? " is-active" : ""}${entity.available ? "" : " is-unavailable"}`} style={{ animationDelay: `${Math.min(index, 10) * 40}ms` }}>
-    <div className="ha-tile-row">
-      <span className="ha-tile-icon" aria-hidden="true">{ICONS[entity.domain] ?? "•"}</span>
-      <span className="ha-tile-text">
-        <span className="ha-tile-name">{entity.name}</span>
-        <span className="ha-tile-meta">{control.error || [shown.area, caption(shown)].filter(Boolean).join(" · ")}</span>
-      </span>
-      <DeviceControl entity={shown} control={control} />
-    </div>
-    <DeviceDetail entity={shown} control={control} />
-  </li>;
-}
+  const note = [showArea && shown.area, caption(shown)].filter(Boolean).join(", ");
 
-function caption(entity: HomeAssistantEntity): string {
-  if (!entity.available) return "Unavailable";
-  if (entity.domain === "media_player" && entity.mediaTitle) return entity.mediaTitle;
-  if (entity.domain === "climate" && entity.currentTemperature !== undefined) return `${entity.currentTemperature}° now`;
-  if (entity.domain === "sensor" || entity.domain === "binary_sensor") return entity.deviceClass?.replace(/_/g, " ") ?? "";
-  return entity.state;
+  return (
+    <li className="py-3">
+      <div className="flex min-h-9 items-center justify-between gap-4">
+        <div className={cn("min-w-0", !entity.available && "text-muted-foreground")}>
+          <p className="text-[15px] leading-5 font-medium [overflow-wrap:anywhere]" title={entity.entityId}>{entity.name}</p>
+          {note ? <p className="mt-0.5 text-sm leading-5 text-muted-foreground">{note}</p> : null}
+        </div>
+        <DeviceControl entity={shown} control={control} />
+      </div>
+      {control.error ? <p role="alert" className="mt-1 text-sm text-destructive">Comando non riuscito. {control.error}</p> : null}
+      <DeviceDetail entity={shown} control={control} />
+    </li>
+  );
 }

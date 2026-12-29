@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: email
 name: Email
-version: 0.1.0
+version: 0.1.1
 description: Watches Gmail, Outlook and IMAP mailboxes; the fast model sorts every new email and the important ones are saved to memory and sent to you
 interfaces:
   - id: email.input

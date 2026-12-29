@@ -86,6 +86,21 @@ function operationLabel(id: string, action?: string): string {
   return labels.get(id) ?? (id.startsWith("whatsapp.") ? "WhatsApp request" : "Tool call");
 }
 
+const italian: readonly (readonly [prefix: string, label: string])[] = [
+  ["ssh.", "comando sul computer remoto"],
+  ["cli.", "comando sul server"],
+  ["desktop.", "azione sul Mac"],
+  ["t3code.", "azione su T3 Code"],
+  ["home-assistant.", "azione in casa"],
+  ["whatsapp.", "messaggio WhatsApp"],
+  ["gods-eye-view.", "apertura di una vista remota"],
+];
+
+/** Says what kind of action waits, never its arguments. */
+export function italianLabel(capabilityId: string): string {
+  return italian.find(([prefix]) => capabilityId.startsWith(prefix))?.[1] ?? capabilityId;
+}
+
 export function describeRequest({ manifest, input }: ApprovalRequest): string {
   const label = operationLabel(manifest.id, actionOf(input));
   const count = input && typeof input === "object" ? Object.keys(input).length : 1;

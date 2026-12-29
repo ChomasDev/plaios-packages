@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: discovery-memory
-name: In-Memory Discovery
-version: 0.2.0
+name: Strumenti dell’agente
+version: 0.2.1
 description: In-memory capability registry with deterministic text and tag discovery
 interfaces:
   - id: discovery-memory.discovery

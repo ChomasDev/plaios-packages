@@ -1,6 +1,6 @@
 {
   "name": "@plaios/cronjob",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Persistent cron input and schedule-management capability for PLAIOS",
   "keywords": ["plaios", "capability", "input", "cron", "scheduler", "automation"],
   "private": false,
