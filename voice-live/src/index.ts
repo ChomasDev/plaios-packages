@@ -7,11 +7,13 @@ import type {
   InputInterface,
   InputListener,
   Memory,
+  MemoryEntry,
   System2,
 } from "@plaios/core/domain";
 import { agentTool } from "./agent-tool.js";
 import { delegateLive } from "./delegate.js";
 import { VoiceProvider, type RealtimeTool, type VoiceSettings } from "./provider.js";
+import { rememberedCalls } from "./remembered-calls.js";
 import { isProfile, type AudioProfile, type VoiceBridge } from "./session.js";
 import { windowApps, windowTool } from "./window-tool.js";
 
@@ -47,6 +49,8 @@ interface SessionOrigin {
   apps: readonly string[];
   /** That browser can also start an agent and show it. */
   agents: boolean;
+  /** The end of the last calls, so this one can go on from there. */
+  earlier: string;
   device?: string;
 }
 
@@ -60,6 +64,8 @@ interface VoiceSession extends SessionOrigin {
 }
 
 const MEMORY_LIMIT = 20;
+/** Memory counts every channel before it filters by one, so ask for many lines; only the last few are used. */
+const CALL_LINES = 500;
 const CONTEXT_LIMIT = 6_000;
 const SESSION_LIFETIME = 60 * 60 * 1000;
 /** The host's own sub-agents end with the request that started them, and a call ends one at every new sentence. */
@@ -241,7 +247,11 @@ export class VoiceLiveInput implements InputInterface {
     const signal = this.lifetime.signal;
     signal.throwIfAborted();
 
-    const [capabilities, memories] = await Promise.all([this.capabilities(), this.recallMemories()]);
+    const [capabilities, memories, earlier] = await Promise.all([
+      this.capabilities(),
+      this.recallMemories(),
+      this.recallCalls(),
+    ]);
     signal.throwIfAborted();
 
     if (agents) {
@@ -254,11 +264,12 @@ export class VoiceLiveInput implements InputInterface {
       capabilities,
       apps,
       agents,
-      instructions: this.provider.prompt(Boolean(this.owner), memories, apps, agents),
+      earlier,
+      instructions: this.provider.prompt(Boolean(this.owner), { memories, earlier }, apps, agents),
     };
   }
 
-  private open({ signal, device, capabilities, apps, agents }: SessionOrigin & { signal: AbortSignal }) {
+  private open({ signal, device, capabilities, apps, agents, earlier }: SessionOrigin & { signal: AbortSignal }) {
     signal.throwIfAborted();
 
     // The local key is never part of a capability context, model input or memory entry.
@@ -271,6 +282,7 @@ export class VoiceLiveInput implements InputInterface {
       capabilities,
       apps,
       agents,
+      earlier,
       timer,
       cancelledThrough: 0,
       history: "",
@@ -356,11 +368,30 @@ export class VoiceLiveInput implements InputInterface {
     if (entries.length === 0) return "";
 
     const lines = entries
-      .filter(({ userId, metadata }) => (!userId || userId === this.owner) && !metadata?.guest && !metadata?.anonymous)
-      .filter(({ content }) => !containsMedia(content))
+      .filter((entry) => this.isUsable(entry))
       .map(({ content }) => `- ${typeof content === "string" ? content : JSON.stringify(content)}`);
 
     return lines.length ? `What you already know about the user:\n${lines.join("\n")}` : "";
+  }
+
+  private async recallCalls(): Promise<string> {
+    if (!this.options.memory || !this.owner) return "";
+
+    const entries = await this.options.memory.recall({
+      kinds: ["working"],
+      metadata: { namespace: "chat-history", channel: this.channel },
+      userId: this.owner,
+      limit: CALL_LINES,
+      order: "newest",
+      reinforce: false,
+    });
+
+    return rememberedCalls(entries.filter((entry) =>
+      entry.metadata?.channel === this.channel && this.isUsable(entry)), Date.now());
+  }
+
+  private isUsable({ userId, metadata, content }: MemoryEntry): boolean {
+    return (!userId || userId === this.owner) && !metadata?.guest && !metadata?.anonymous && !containsMedia(content);
   }
 
   private async delegate(key: string, turn: number, id: string) {
@@ -387,6 +418,7 @@ export class VoiceLiveInput implements InputInterface {
       language: this.provider.language,
       text: utterance.text,
       context: utterance.context,
+      earlier: session.earlier,
       signal: utterance.abort.signal,
       capabilities: session.capabilities,
       apps: session.apps,

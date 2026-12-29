@@ -101,7 +101,10 @@ action endpoint restricted to the owner. The browser reports the microphone
 transcript and profile. These are routing inputs, never proof of the speaker's
 identity. The model supplies only tool arguments. With memory enabled, the
 server sends recent personal memories to the selected voice model and stores
-the conversation as working memory under the host owner.
+the conversation as working memory under the host owner. It also sends the end
+of the owner's last calls (up to 4,000 characters), so a new call can go on from
+the one before. PLAIOS lists every call in **Cronologia**, where it can be read
+and continued in writing.
 
 The [Realtime transcription events](https://developers.openai.com/api/docs/guides/realtime-transcription#handle-transcript-events)
 may arrive out of order. Live Voice matches the audio item to its response and
