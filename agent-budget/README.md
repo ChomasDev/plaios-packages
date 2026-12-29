@@ -1,6 +1,6 @@
 # Agent Budget
 
-`@plaios/agent-budget` 0.1.2 adds a private usage dashboard, a read-only agent tool and a Main summary. It works locally with the host's scoped database and event bus.
+`@plaios/agent-budget` 0.1.3 adds a private usage dashboard, a read-only agent tool and a Main summary. It works locally with the host's scoped database and event bus.
 
 ## Enable the plugin
 
@@ -8,7 +8,7 @@ Add the following component to a PLAIOS host that provides `database` and `event
 
 ```yaml
 - package: "@plaios/agent-budget"
-  version: 0.1.2
+  version: 0.1.3
   interface: agent-budget.action
   instanceId: action:agent-budget
   config:
@@ -24,7 +24,7 @@ Ask “Quanto ho speso questo mese?” or call `read_agent_budget` (`agent-budge
 - **History** shows active days. Turn metrics include latency, model and tool calls, input and output tokens, channel, model and tier. Each phase averages only measured samples. Turns that end before routing or model selection still count toward totals.
 - **Plugin performance** counts completed and failed calls by capability ID. A completed call with `ok: false` counts as a failure. The table shows average duration and the 95th percentile using nearest rank.
 - **Prices** come from the provider when it reports them (`costUsd` on each model row, list price with cache discounts included). Claude Code does. For other models, or to use your own contract, enter a rate: the exact model ID and both USD prices per million tokens, with up to six decimal places. A rate wins over the reported price and reprices retained history. Explicit zero means free. A model with neither, or with a missing token count, adds nothing to the estimate. A completely unpriced period has `estimatedCostUsd: null`.
-- **Coverage** appears in `estimatedTurns`, `incompleteTurns` and `unpricedTurns`. Token totals include the counts supplied by the host, including estimates. Cost estimates use integer arithmetic before conversion to USD. They do not represent provider invoices.
+- **Coverage** appears in `estimatedTurns`, `incompleteTurns`, `unpricedTurns` and `unpricedTokens`, the tokens left out of the cost. Token totals include the counts supplied by the host, including estimates. Cost estimates use integer arithmetic before conversion to USD. They do not represent provider invoices.
 - **Monthly thresholds** for tokens and estimated USD are optional. Reaching either raises an alert in the report, dashboard and Main. Leave the field empty to disable that alert. The plugin never blocks requests or sends notifications.
 
 ## Turns using several models

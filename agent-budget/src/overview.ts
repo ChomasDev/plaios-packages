@@ -14,7 +14,7 @@ const dayName = new Intl.DateTimeFormat("it-IT", { day: "numeric", month: "long"
 type Day = Pick<UsageReport["totals"], "estimatedCostUsd" | "inputTokens" | "outputTokens" | "turns">;
 
 /** The last 30 days in one figure and one bar per day. Without any price it counts tokens. */
-export function overviewOf({ through, totals, models, history }: UsageReport): HomeOverview | undefined {
+export function overviewOf({ through, totals, history }: UsageReport): HomeOverview | undefined {
   if (!totals.turns) return;
 
   const isPriced = totals.estimatedCostUsd !== null;
@@ -24,8 +24,7 @@ export function overviewOf({ through, totals, models, history }: UsageReport): H
   const byDay = new Map(history.map((entry) => [entry.day, entry]));
   const days = Array.from({ length: DAYS }, (_, index) =>
     new Date(Date.parse(through) - (DAYS - 1 - index) * DAY_MS).toISOString().slice(0, 10));
-  const unpriced = models.filter(({ estimatedCostUsd }) => estimatedCostUsd === null).reduce((sum, model) => sum + tokensOf(model), 0);
-  const isLowerBound = isPriced && unpriced > tokensOf(totals) * NEGLIGIBLE_SHARE;
+  const isLowerBound = isPriced && totals.unpricedTokens > tokensOf(totals) * NEGLIGIBLE_SHARE;
 
   return {
     title: isPriced ? "Costi" : "Consumi",

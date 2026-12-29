@@ -9,7 +9,7 @@ type Tally = Omit<Usage, "estimatedCostUsd"> & { trillionths: bigint | null };
 type ModelTally = Tally & { model: string; modelTier: string | null };
 type Rate = { input: bigint; output: bigint };
 /** `cost` covers the models with a known price. `isPartial` says that at least one has none. */
-type Price = { cost: bigint | null; isPartial: boolean; incomplete: boolean };
+type Price = { cost: bigint | null; isPartial: boolean; unpricedTokens: number; incomplete: boolean };
 type Counters = Pick<Turn, "ok" | "modelCalls" | "toolCalls" | "inputTokens" | "outputTokens" | "estimatedTokens">;
 
 function emptyUsage(): Tally {
@@ -24,10 +24,11 @@ function emptyUsage(): Tally {
     incompleteTurns: 0,
     trillionths: null,
     unpricedTurns: 0,
+    unpricedTokens: 0,
   };
 }
 
-function accumulate(usage: Tally, turn: Counters, { cost, isPartial, incomplete }: Price) {
+function accumulate(usage: Tally, turn: Counters, { cost, isPartial, unpricedTokens, incomplete }: Price) {
   usage.turns++;
   usage.failedTurns += Number(!turn.ok);
   usage.modelCalls += turn.modelCalls;
@@ -38,6 +39,7 @@ function accumulate(usage: Tally, turn: Counters, { cost, isPartial, incomplete 
   usage.incompleteTurns += Number(incomplete);
 
   usage.unpricedTurns += Number(isPartial);
+  usage.unpricedTokens += unpricedTokens;
 
   if (cost !== null) usage.trillionths = (usage.trillionths ?? 0n) + cost;
 }
@@ -59,6 +61,8 @@ function modelRows(turn: Turn): readonly TurnModelUsage[] {
   }];
 }
 
+const tokensOf = ({ inputTokens = 0, outputTokens = 0 }: Partial<Pick<Turn, "inputTokens" | "outputTokens">>) => inputTokens + outputTokens;
+
 /** The owner's rate wins over the price the provider reported. */
 function modelCost(row: TurnModelUsage, rates: ReadonlyMap<string, Rate>): bigint | null {
   const { model, incomplete, inputTokens, outputTokens, costUsd } = row;
@@ -78,12 +82,15 @@ function priceTurn(turn: Turn, rates: ReadonlyMap<string, Rate>, models?: Map<st
   const modelTier = mixed ? null : turn.modelTier ?? null;
   let cost: bigint | null = null;
   let isPartial = !rows.length;
+  let unpricedTokens = rows.length ? 0 : tokensOf(turn);
   let incomplete = turn.inputTokens === undefined || turn.outputTokens === undefined || turn.modelUsage?.length === 0;
 
   for (const row of rows) {
     const amount = modelCost(row, rates);
+    const missing = amount === null ? tokensOf(row) : 0;
     incomplete ||= row.incomplete;
     isPartial ||= amount === null;
+    unpricedTokens += missing;
     if (amount !== null) cost = (cost ?? 0n) + amount;
 
     if (!models) continue;
@@ -98,11 +105,11 @@ function priceTurn(turn: Turn, rates: ReadonlyMap<string, Rate>, models?: Map<st
       inputTokens: row.inputTokens,
       outputTokens: row.outputTokens,
       estimatedTokens: row.estimated,
-    }, { cost: amount, isPartial: amount === null, incomplete: row.incomplete });
+    }, { cost: amount, isPartial: amount === null, unpricedTokens: missing, incomplete: row.incomplete });
     models.set(row.model, current);
   }
 
-  return { cost, isPartial, incomplete };
+  return { cost, isPartial, unpricedTokens, incomplete };
 }
 
 function finalize<T extends Tally>({ trillionths, ...usage }: T) {

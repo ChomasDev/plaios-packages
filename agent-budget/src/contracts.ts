@@ -41,6 +41,8 @@ export interface Usage {
   incompleteTurns: number;
   estimatedCostUsd: number | null;
   unpricedTurns: number;
+  /** Tokens left out of the cost, because their model had no known price. */
+  unpricedTokens: number;
 }
 
 export interface PluginUsage {

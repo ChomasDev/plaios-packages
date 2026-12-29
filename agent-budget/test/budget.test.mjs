@@ -258,6 +258,19 @@ test("the provider's price is used until the owner sets a rate, and a partial on
   assert.equal((await read(plugin)).totals.estimatedCostUsd, 0.0004);
 });
 
+test("a model that got its price only later still makes the figure a lower bound", async (t) => {
+  const { events, plugin } = fixture(t);
+  const row = { model: turn.model, calls: 1, inputTokens: 1000, outputTokens: 250, estimated: false, incomplete: false };
+  const publish = (costUsd) => events.publish({ data: { ...turn, modelCalls: 1, modelUsage: [{ ...row, costUsd }] } });
+
+  await publish(1.5);
+  assert.match((await plugin.homeOverview(owner)).value, /^1,50/);
+
+  await publish(undefined);
+  assert.match((await plugin.homeOverview(owner)).value, /^almeno 1,50/);
+  assert.equal((await read(plugin)).totals.unpricedTokens, 1250);
+});
+
 test("malformed breakdowns preserve counters but cannot be billed at a stale top-level rate", async (t) => {
   const { events, plugin, database } = fixture(t);
   const entry = { model: turn.model, calls: 2, inputTokens: 1000, outputTokens: 250, estimated: false, incomplete: false };
