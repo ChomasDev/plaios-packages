@@ -69,6 +69,7 @@ export const docs = `# Project Brain
 
 Use list for the project index, recent topic ids and reminders, show with a project name
 for its saved notes, and branch with an id for conversation excerpts in time order.
+A project begins with its first note. Until then show returns no entries.
 Save facts and decisions only when the user confirms them. Never store credentials.
 For “quando parliamo di rilascio ricordami i test” use remind with trigger "rilascio"
 and text "Controllare i test". A project further restricts when the reminder can appear.

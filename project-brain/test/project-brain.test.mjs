@@ -56,6 +56,14 @@ test("project names match whole words, use the longest name and keep decisions a
   assert.equal((await run("list")).projects.length, 3);
 });
 
+test("a new project is empty, not an error, and begins with its first note", async (t) => {
+  const { run } = fixture(t);
+
+  assert.deepEqual(await run("show", { project: "Lido" }), { project: "Lido", entries: [] });
+  await run("fact", { project: "Lido", text: "Open in June" });
+  assert.equal((await run("show", { project: "Lido" })).entries.length, 1);
+});
+
 test("saved notes survive restart and repeated saves are idempotent", async (t) => {
   const path = await mkdtemp(join(tmpdir(), "plaios-brain-"));
   const databasePath = join(path, "memory.sqlite");

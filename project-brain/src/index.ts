@@ -252,7 +252,6 @@ export class ProjectBrain implements ContextProvider, Capability<ProjectInput>, 
 
     if (action === "show") {
       const rows = entries.filter((entry) => entry.project === project);
-      if (!rows.length) notFound();
 
       return { project, entries: rows.map((row) => publicEntry(row, now)) };
     }

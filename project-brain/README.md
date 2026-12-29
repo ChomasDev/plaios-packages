@@ -10,7 +10,7 @@ Add the following component to a host that supports the `context` interface and 
 
 ```yaml
 - package: "@plaios/project-brain"
-  version: 0.1.2
+  version: 0.1.3
   interface: project-brain.context
   instanceId: context:project-brain
   config:
@@ -51,7 +51,7 @@ Use `null` for unused values.
 | Action | Required values | Result |
 | --- | --- | --- |
 | `list` | None | Project names and counts, up to 20 recent topics, reminders |
-| `show` | `project` | All saved entries for this project |
+| `show` | `project` | All saved entries for this project, none for a new name |
 | `branch` | Topic `id` | Last 20 retained exchanges in chronological order |
 | `fact`, `decision` | `project`, `text` | A saved entry. Repeating the same text and type reuses the entry |
 | `remind` | `trigger`, `text` | Reminder, optionally restricted to a project, expiry and cooldown |
