@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: memory-graph
 name: Graph Memory
-version: 0.5.0
+version: 0.5.2-main.0
 description: Weighted, decaying, vector-ranked property graph memory with an interactive explorer
 interfaces:
   - id: memory-graph.memory
@@ -38,9 +38,20 @@ interfaces:
         required: false
         default: 2
         description: Maximum relation traversal depth during recall
+      - key: chunkThresholdChars
+        type: number
+        required: false
+        default: 1200
+        description: Split durable text above this length into searchable passages. Keep the original available by ID.
+      - key: chunkTargetChars
+        type: number
+        required: false
+        default: 700
+        description: Target length of a searchable passage in characters
     startup:
       when: always
     web:
+      canvas: scene
       entry: ./web/memory
       export: default
       styles: ./web/styles.css

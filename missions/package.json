@@ -1,0 +1,47 @@
+{
+  "name": "@plaios/missions",
+  "version": "0.1.0",
+  "description": "Mission Control for persistent background tasks with checkpoints and verified results",
+  "keywords": ["plaios", "capability", "input", "missions", "automation"],
+  "plaios": {
+    "setup": [{
+      "step": "tool",
+      "label": "Mission Control",
+      "hint": "Track background work, wait for events and verify results",
+      "components": [{ "interface": "missions.input", "instanceId": "input:missions" }],
+      "secrets": []
+    }]
+  },
+  "private": false,
+  "type": "module",
+  "sideEffects": ["**/*.css"],
+  "files": ["dist", "web", "agent-os.package.yaml", "README.md"],
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/src/index.d.ts", "import": "./dist/src/index.js" },
+    "./web/input": { "types": "./dist/web/input/index.d.ts", "import": "./dist/web/input/index.js" },
+    "./web/styles.css": "./web/styles.css"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@plaios/core": "workspace:*",
+    "@plaios/microfrontend": "workspace:*"
+  },
+  "peerDependencies": { "react": ">=19.0.0" },
+  "devDependencies": {
+    "@plaios/discovery-memory": "workspace:*",
+    "@plaios/sqlite": "workspace:*",
+    "@types/node": "24.13.3",
+    "@types/react": "^19.0.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "typescript": "7.0.2"
+  },
+  "engines": { "node": ">=22.5.0" },
+  "publishConfig": { "access": "public" }
+}

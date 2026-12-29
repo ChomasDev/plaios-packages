@@ -7,7 +7,8 @@ import type {
   OutputContent,
 } from "@plaios/core/domain";
 import { WebSocket, WebSocketServer } from "ws";
-import type { OpenRouterApiModel } from "./types.js";
+import { inputSession } from "./request-policy.js";
+import type { OpenRouterApiModel, ResolvedOpenRouterApiOptions } from "./types.js";
 import { isRecord, normalizeText as textValue } from "./utils.js";
 
 type JsonRecord = Record<string, unknown>;
@@ -18,11 +19,24 @@ type ChatMessage = {
 };
 type ActiveRun = {
   socket: WebSocket;
+  chat: ChatState;
   runId: string;
   sessionKey: string;
   seq: number;
   aborted: boolean;
 };
+
+class ChatState {
+  readonly id = randomUUID();
+  readonly activeRuns = new Map<string, ActiveRun>();
+  readonly history = new Map<string, ChatMessage[]>();
+
+  append(sessionKey: string, message: ChatMessage): void {
+    const messages = this.history.get(sessionKey) ?? [];
+    messages.push(message);
+    this.history.set(sessionKey, messages.slice(-1000));
+  }
+}
 
 const METHODS = [
   "health",
@@ -43,17 +57,16 @@ const EVENTS = ["connect.challenge", "chat", "tick"] as const;
 export class OpenClawWebSocketGateway {
   private readonly server = new WebSocketServer({ noServer: true });
   private readonly runs = new AsyncLocalStorage<ActiveRun>();
-  private readonly activeRuns = new Map<string, ActiveRun>();
-  private readonly history = new Map<string, ChatMessage[]>();
+  private readonly connections = new WeakMap<WebSocket, ChatState>();
+  private readonly boundChat = new ChatState();
   private readonly startedAt = Date.now();
   private listener?: InputListener;
 
   constructor(
-    private readonly apiKey: string | undefined,
+    private readonly options: ResolvedOpenRouterApiOptions,
     private readonly models: readonly OpenRouterApiModel[],
-    private readonly backendModel = "agent-os",
-    private readonly backendProvider = "agent-os",
-    private readonly userId?: string,
+    private readonly backendModel = options.backendModel ?? "agent-os",
+    private readonly backendProvider = options.backendProvider ?? "agent-os",
   ) {}
 
   attach(server: Server, listener: InputListener): void {
@@ -132,6 +145,13 @@ export class OpenClawWebSocketGateway {
       this.connect(socket, frame.id, params);
       return;
     }
+
+    const chat = this.connections.get(socket);
+    if (!chat) {
+      this.error(socket, frame.id, "connect required");
+      return;
+    }
+
     switch (frame.method) {
       case "health":
       case "status":
@@ -148,23 +168,23 @@ export class OpenClawWebSocketGateway {
         this.ok(socket, frame.id, this.agents());
         return;
       case "sessions.list":
-        this.ok(socket, frame.id, this.sessions());
+        this.ok(socket, frame.id, this.sessions(chat));
         return;
       case "sessions.subscribe":
       case "sessions.unsubscribe":
         this.ok(socket, frame.id, { ok: true });
         return;
       case "sessions.reset":
-        this.reset(socket, frame.id, params);
+        this.reset(socket, frame.id, params, chat);
         return;
       case "chat.history":
-        this.chatHistory(socket, frame.id, params);
+        this.chatHistory(socket, frame.id, params, chat);
         return;
       case "chat.abort":
-        this.chatAbort(socket, frame.id, params);
+        this.chatAbort(socket, frame.id, params, chat);
         return;
       case "chat.send":
-        await this.chatSend(socket, frame.id, params);
+        await this.chatSend(socket, frame.id, params, chat);
         return;
       default:
         this.error(socket, frame.id, `unknown method: ${frame.method}`);
@@ -172,17 +192,26 @@ export class OpenClawWebSocketGateway {
   }
 
   private connect(socket: WebSocket, id: string, params: JsonRecord): void {
+    if (this.connections.has(socket)) {
+      this.error(socket, id, "already connected");
+      return;
+    }
+
     const min = numberValue(params.minProtocol);
     const max = numberValue(params.maxProtocol);
     if (min > 4 || max < 4) {
       this.error(socket, id, "incompatible protocol version");
       return;
     }
+
+    const { apiKey, userId } = this.options;
     const auth = isRecord(params.auth) ? params.auth : {};
-    if (this.apiKey && auth.token !== this.apiKey && auth.password !== this.apiKey) {
+    if (apiKey && auth.token !== apiKey && auth.password !== apiKey) {
       this.error(socket, id, "invalid gateway credential");
       return;
     }
+
+    this.connections.set(socket, userId ? this.boundChat : new ChatState());
     this.ok(socket, id, {
       type: "hello-ok",
       protocol: 4,
@@ -199,7 +228,7 @@ export class OpenClawWebSocketGateway {
           mainSessionKey: "agent:main:main",
           scope: "per-sender",
         },
-        authMode: this.apiKey ? "token" : "none",
+        authMode: apiKey ? "token" : "none",
       },
       auth: {
         role: "operator",
@@ -213,7 +242,12 @@ export class OpenClawWebSocketGateway {
     });
   }
 
-  private async chatSend(socket: WebSocket, id: string, params: JsonRecord): Promise<void> {
+  private async chatSend(
+    socket: WebSocket,
+    id: string,
+    params: JsonRecord,
+    chat: ChatState,
+  ): Promise<void> {
     const sessionKey = textValue(params.sessionKey);
     const message = typeof params.message === "string" ? params.message : undefined;
     const runId = textValue(params.idempotencyKey);
@@ -221,21 +255,28 @@ export class OpenClawWebSocketGateway {
       this.error(socket, id, "chat.send requires sessionKey, message, and idempotencyKey");
       return;
     }
-    if (this.activeRuns.has(runId)) {
+
+    if (chat.activeRuns.has(runId)) {
       this.ok(socket, id, { runId, status: "in_flight" });
       return;
     }
 
-    const run: ActiveRun = { socket, runId, sessionKey, seq: 0, aborted: false };
-    this.activeRuns.set(runId, run);
-    this.append(sessionKey, userMessage(message));
+    const run: ActiveRun = {
+      socket,
+      chat,
+      runId,
+      sessionKey,
+      seq: 0,
+      aborted: false,
+    };
+    chat.activeRuns.set(runId, run);
+    chat.append(sessionKey, userMessage(message));
     this.ok(socket, id, { runId, status: "started" });
 
     const input: InputMessage = {
       id: `input-${randomUUID()}`,
       channel: "openrouter-api",
-      sessionId: sessionKey,
-      userId: this.userId,
+      ...inputSession(this.options, "websocket", sessionKey, chat.id),
       text: message,
       createdAt: new Date(),
       metadata: {
@@ -262,18 +303,19 @@ export class OpenClawWebSocketGateway {
           });
         }
       } finally {
-        this.activeRuns.delete(runId);
+        if (chat.activeRuns.get(runId) === run) chat.activeRuns.delete(runId);
       }
     });
   }
 
-  private chatHistory(socket: WebSocket, id: string, params: JsonRecord): void {
+  private chatHistory(socket: WebSocket, id: string, params: JsonRecord, chat: ChatState): void {
     const sessionKey = textValue(params.sessionKey);
     if (!sessionKey) {
       this.error(socket, id, "chat.history requires sessionKey");
       return;
     }
-    const all = this.history.get(sessionKey) ?? [];
+
+    const all = chat.history.get(sessionKey) ?? [];
     const limit = Math.min(1000, Math.max(1, numberValue(params.limit) || 200));
     this.ok(socket, id, {
       sessionKey,
@@ -282,10 +324,10 @@ export class OpenClawWebSocketGateway {
     });
   }
 
-  private chatAbort(socket: WebSocket, id: string, params: JsonRecord): void {
+  private chatAbort(socket: WebSocket, id: string, params: JsonRecord, chat: ChatState): void {
     const sessionKey = textValue(params.sessionKey);
     const requestedRunId = textValue(params.runId);
-    const matched = [...this.activeRuns.values()].filter((run) =>
+    const matched = [...chat.activeRuns.values()].filter((run) =>
       run.sessionKey === sessionKey && (!requestedRunId || run.runId === requestedRunId));
     for (const run of matched) {
       run.aborted = true;
@@ -297,24 +339,25 @@ export class OpenClawWebSocketGateway {
         state: "aborted",
         stopReason: "aborted",
       });
-      this.activeRuns.delete(run.runId);
+      chat.activeRuns.delete(run.runId);
     }
     this.ok(socket, id, { ok: true, aborted: matched.length > 0, runIds: matched.map((run) => run.runId) });
   }
 
-  private reset(socket: WebSocket, id: string, params: JsonRecord): void {
+  private reset(socket: WebSocket, id: string, params: JsonRecord, chat: ChatState): void {
     const key = textValue(params.key);
     if (!key) {
       this.error(socket, id, "sessions.reset requires key");
       return;
     }
-    this.history.delete(key);
+
+    chat.history.delete(key);
     this.ok(socket, id, { ok: true, key });
   }
 
   private sendFinal(run: ActiveRun, text: string): void {
     const message = assistantMessage(text);
-    this.append(run.sessionKey, message);
+    run.chat.append(run.sessionKey, message);
     run.seq += 1;
     this.event(run.socket, "chat", {
       runId: run.runId,
@@ -324,12 +367,6 @@ export class OpenClawWebSocketGateway {
       message,
       stopReason: "stop",
     });
-  }
-
-  private append(sessionKey: string, message: ChatMessage): void {
-    const messages = this.history.get(sessionKey) ?? [];
-    messages.push(message);
-    this.history.set(sessionKey, messages.slice(-1000));
   }
 
   private agents() {
@@ -353,14 +390,14 @@ export class OpenClawWebSocketGateway {
     };
   }
 
-  private sessions() {
+  private sessions({ history }: ChatState) {
     return {
       ts: Date.now(),
       path: "memory://openclaw-websocket",
-      count: this.history.size,
-      totalCount: this.history.size,
+      count: history.size,
+      totalCount: history.size,
       defaults: { model: this.backendModel, modelProvider: this.backendProvider },
-      sessions: [...this.history.entries()].map(([key, messages]) => ({
+      sessions: [...history.entries()].map(([key, messages]) => ({
         key,
         updatedAt: messages.at(-1)?.timestamp,
         lastMessagePreview: messages.at(-1)?.content[0]?.text.slice(0, 160),

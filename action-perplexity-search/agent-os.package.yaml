@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: perplexity-search
 name: Perplexity Search
-version: 0.2.2
+version: 0.2.3
 description: Live web search through the Perplexity Search API
 interfaces:
   - id: perplexity-search.action

@@ -238,6 +238,17 @@ function buildQuery(
     clauses.push(value === null ? `${quote(field)} IS NULL` : `${quote(field)} = ?`);
     if (value !== null) values.push(encode(value, schema.columns[field]!.type));
   }
+
+  for (const [field, value] of Object.entries(query.exclude ?? {})) {
+    if (!Object.hasOwn(schema.columns, field)) {
+      throw new Error(`Unknown database field: ${field}`);
+    }
+
+    // IS NOT retains null rows when the excluded value is non-null.
+    clauses.push(`${quote(field)} IS NOT ?`);
+    values.push(encode(value, schema.columns[field]!.type));
+  }
+
   const where = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
   const order = (query.orderBy ?? []).map(({ field, direction }) => {
     if (!schema.columns[field]) throw new Error(`Unknown database field: ${field}`);

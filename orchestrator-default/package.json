@@ -1,6 +1,6 @@
 {
   "name": "@plaios/orchestrator-default",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Model-backed capability and output router for PLAIOS",
   "keywords": ["plaios", "capability", "orchestrator", "routing", "ai"],
   "private": false,

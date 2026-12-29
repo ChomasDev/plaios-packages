@@ -1,6 +1,6 @@
 {
   "name": "@plaios/action-ssh",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "SSH remote control for paired Macs and Linux computers, with TypeSafe Jev natural-language routing",
   "keywords": [
     "plaios",
@@ -36,6 +36,7 @@
   "dependencies": {
     "@plaios/core": "workspace:*",
     "@plaios/microfrontend": "workspace:*",
+    "@plaios/remote-client": "workspace:*",
     "@plaios/systems": "workspace:*"
   },
   "peerDependencies": {

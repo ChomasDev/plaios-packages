@@ -97,3 +97,33 @@ test("persists to disk and exposes a guarded admin API", async () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("excludes typed values before pagination and preserves unrelated nulls", async (t) => {
+  const provider = new SQLiteDatabaseProvider({ databasePath: ":memory:" });
+  t.after(() => provider.close());
+
+  const pages = provider.scope("filters");
+  await pages.init(structure);
+
+  const createdAt = new Date("2026-03-01T10:00:00Z");
+  await pages.add("pages", { id: "1", title: "skip", live: true });
+  await pages.add("pages", { id: "2", title: "keep", live: true, createdAt });
+  await pages.add("pages", { id: "3", title: "keep", live: true });
+  await pages.add("pages", { id: "4", title: "draft", live: false });
+
+  const selected = await pages.get("pages", {
+    where: { live: true },
+    exclude: { title: "skip", createdAt },
+    orderBy: [{ field: "id" }],
+    limit: 1,
+  });
+
+  assert.deepEqual(selected.map((row) => row.id), ["3"]);
+  assert.deepEqual((await pages.get("pages", {
+    exclude: { createdAt: null },
+  })).map((row) => row.id), ["2"]);
+
+  await assert.rejects(pages.get("pages", { exclude: { unknown: "x" } }), /Unknown database field/);
+  assert.equal(await pages.delete("pages", { exclude: { live: true } }), 1);
+  assert.equal((await pages.get("pages")).length, 3);
+});

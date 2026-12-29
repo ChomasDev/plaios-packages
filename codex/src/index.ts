@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { Codex, type ApprovalMode, type CodexOptions, type Input as CodexInput, type ModelReasoningEffort, type SandboxMode, type WebSearchMode } from "@openai/codex-sdk";
-import type { AIExecutableFunctionDefinition, AIFunctionCallResult, AIFunctionDefinition, AIFunctionProcessOptions, AIInput, AIModelSettings, AIProcessOptions, AIProcessResult, JsonSchema, System2, SystemAnswers, SystemAskOptions, SystemQuestions } from "@plaios/core";
-import { askWithFunctionCall } from "@plaios/systems";
-import { PersistentCodexAppServer, type PersistentThreadOptions } from "./persistent-app-server.js";
+import { Codex, type ApprovalMode, type CodexOptions, type Input as CodexInput, type ModelReasoningEffort, type SandboxMode, type Usage, type WebSearchMode } from "@openai/codex-sdk";
+import type { AIExecutableFunctionDefinition, AIFunctionCallResult, AIFunctionDefinition, AIFunctionProcessOptions, AIInput, AIModelSettings, AIProcessOptions, AIProcessResult, Environment, JsonSchema, System2, SystemAnswers, SystemAskOptions, SystemQuestions } from "@plaios/core";
+import { askWithFunctionCall, cliEnvironment } from "@plaios/systems";
+import { CodexTurnFailure, PersistentCodexAppServer, type PersistentThreadOptions } from "./persistent-app-server.js";
 
 export interface CodexProviderOptions {
   model: string;
+  env?: Environment;
   apiKey?: string;
   baseUrl?: string;
   settings?: AIModelSettings;
@@ -55,13 +56,20 @@ export class CodexProvider implements System2 {
     const networkAccessEnabled = options.networkAccessEnabled ?? false;
     const webSearchMode = options.webSearchMode ?? "disabled";
     const persistentProcess = options.persistentProcess ?? true;
+    const apiKey = options.apiKey?.trim() || undefined;
+    const runtime = {
+      apiKey,
+      env: cliEnvironment("CODEX_HOME", options.env),
+      baseUrl: options.baseUrl,
+      codexPathOverride: options.codexPathOverride,
+      config: options.config,
+    };
+
     this.model = model;
     this.settings = Object.freeze({ ...options.settings });
-    this.codex = persistentProcess
-      ? new PersistentCodexAppServer({ apiKey: options.apiKey, baseUrl: options.baseUrl, codexPathOverride: options.codexPathOverride, config: options.config })
-      : new Codex({ apiKey: options.apiKey, baseUrl: options.baseUrl, codexPathOverride: options.codexPathOverride, config: options.config });
+    this.codex = persistentProcess ? new PersistentCodexAppServer(runtime) : new Codex(runtime);
     this.threadOptions = { model, workingDirectory, skipGitRepoCheck: options.skipGitRepoCheck ?? true, sandboxMode, approvalPolicy, modelReasoningEffort: options.modelReasoningEffort, networkAccessEnabled, webSearchMode };
-    this.status = { credentialMode: options.apiKey || process.env.CODEX_API_KEY ? "api-key" : "codex-session", workingDirectory, sandboxMode, approvalPolicy, networkAccessEnabled, webSearchMode, modelReasoningEffort: options.modelReasoningEffort, persistentProcess };
+    this.status = { credentialMode: apiKey ? "api-key" : "codex-session", workingDirectory, sandboxMode, approvalPolicy, networkAccessEnabled, webSearchMode, modelReasoningEffort: options.modelReasoningEffort, persistentProcess };
   }
 
   microfrontendData() {
@@ -70,10 +78,16 @@ export class CodexProvider implements System2 {
 
   async processInput(input: AIInput, options: AIProcessOptions = {}): Promise<AIProcessResult> {
     const prompt = createCodexInput(input, options.instructions);
-    const thread = this.startThread();
-    if (options.stream) return { type: "stream", stream: streamText(thread, prompt, resolveSignal(this.settings, options), options.onReasoning) };
-    const result = await thread.run(prompt, { signal: resolveSignal(this.settings, options) });
-    return { type: "text", text: result.finalResponse };
+    if (!options.stream) return { type: "text", text: await this.runOnce(prompt, options) };
+
+    const stream = streamText(this.startThread(), prompt, {
+      model: this.model,
+      signal: resolveSignal(this.settings, options),
+      onReasoning: options.onReasoning,
+      onUsage: options.onUsage,
+    });
+
+    return { type: "stream", stream };
   }
 
   ask(state: Record<string, unknown>, questions: SystemQuestions, options?: SystemAskOptions): Promise<SystemAnswers> {
@@ -83,8 +97,14 @@ export class CodexProvider implements System2 {
   async functionCall<TArguments>(input: string, definition: AIFunctionDefinition<TArguments>, options: Omit<AIProcessOptions, "stream"> = {}): Promise<AIFunctionCallResult<TArguments>> {
     validateDefinition(definition);
     const prompt = createPrompt(input, options.instructions, `Return the arguments for the required "${definition.name}" function.\nFunction description: ${definition.description}\nReturn only the JSON object matching the supplied output schema.`);
-    const result = await this.startThread().run(prompt, { outputSchema: normalizeCodexOutputSchema(definition.inputSchema), signal: resolveSignal(this.settings, options) });
-    return { type: "function-call", name: definition.name, callId: `codex-${randomUUID()}`, arguments: parseJson<TArguments>(result.finalResponse, `function "${definition.name}" arguments`) };
+    const response = await this.runOnce(prompt, options, normalizeCodexOutputSchema(definition.inputSchema));
+
+    return {
+      type: "function-call",
+      name: definition.name,
+      callId: `codex-${randomUUID()}`,
+      arguments: parseJson<TArguments>(response, `function "${definition.name}" arguments`),
+    };
   }
 
   async processWithFunctions(input: AIInput, definitions: readonly AIExecutableFunctionDefinition[], options: AIFunctionProcessOptions = {}): Promise<AIProcessResult> {
@@ -103,6 +123,25 @@ export class CodexProvider implements System2 {
 
   private startThread(): RunnableThread { return this.codex.startThread(this.threadOptions) as RunnableThread; }
 
+  private async runOnce(
+    input: CodexInput,
+    options: AIProcessOptions,
+    outputSchema?: unknown,
+  ): Promise<string> {
+    let response = "";
+    const messages = agentMessages(this.startThread(), input, {
+      model: this.model,
+      stream: false,
+      outputSchema,
+      signal: resolveSignal(this.settings, options),
+      onUsage: options.onUsage,
+    });
+
+    for await (const message of messages) response = message;
+
+    return response;
+  }
+
   private async *runFunctionLoop(input: AIInput, definitions: readonly AIExecutableFunctionDefinition[], options: AIFunctionProcessOptions): AsyncGenerator<string> {
     const thread = this.startThread();
     const schema = createFunctionStepSchema(definitions);
@@ -112,7 +151,13 @@ export class CodexProvider implements System2 {
       // Stream the final answer's `text` field while the step JSON is still arriving; tool-call steps stay buffered.
       let finalResponse = "";
       let sent = 0;
-      for await (const text of agentMessages(thread, prompt, { outputSchema: schema, signal: resolveSignal(this.settings, options), onReasoning: options.onReasoning })) {
+      for await (const text of agentMessages(thread, prompt, {
+        model: this.model,
+        outputSchema: schema,
+        signal: resolveSignal(this.settings, options),
+        onReasoning: options.onReasoning,
+        onUsage: options.onUsage,
+      })) {
         finalResponse = text;
         const decoded = partialFinalText(text);
         if (decoded !== undefined && decoded.length > sent) { yield decoded.slice(sent); sent = decoded.length; }
@@ -193,38 +238,146 @@ function validateDefinition(definition: AIFunctionDefinition): void { if (!/^[a-
 function parseJson<T>(value: string, label: string): T { try { return JSON.parse(value) as T; } catch (error) { throw new Error(`Codex returned invalid JSON for ${label}`, { cause: error }); } }
 function serialize(value: unknown): string { try { return JSON.stringify(value, null, 2) ?? String(value); } catch { return String(value); } }
 function resolveSignal(defaults: Readonly<AIModelSettings>, options: Pick<AIProcessOptions, "settings" | "signal">): AbortSignal | undefined { const timeoutMs = options.settings?.timeoutMs ?? defaults.timeoutMs; const timeoutSignal = timeoutMs === undefined ? undefined : AbortSignal.timeout(Math.max(1, timeoutMs)); if (options.signal && timeoutSignal) return AbortSignal.any([options.signal, timeoutSignal]); return options.signal ?? timeoutSignal; }
-interface RunOptions { outputSchema?: unknown; signal?: AbortSignal; onReasoning?: (delta: string) => void }
-interface ThreadEvent { type: string; item?: { id?: string; type: string; text?: string }; error?: { message: string }; message?: string }
+
+interface RunOptions {
+  outputSchema?: unknown;
+  signal?: AbortSignal;
+  onReasoning?: AIProcessOptions["onReasoning"];
+}
+
+interface UsageDetails {
+  model?: string;
+  usage?: Pick<Usage, "input_tokens" | "output_tokens"> | null;
+}
+
+interface TurnResult extends UsageDetails {
+  finalResponse: string;
+}
+
+interface ThreadEvent extends UsageDetails {
+  type: string;
+  item?: { id?: string; type: string; text?: string };
+  error?: { message: string };
+  message?: string;
+}
+
 interface RunnableThread {
-  run(input: CodexInput, options?: RunOptions): Promise<{ finalResponse: string }>;
+  run(input: CodexInput, options?: RunOptions): Promise<TurnResult>;
   runStreamed?(input: CodexInput, options?: RunOptions): Promise<{ events: AsyncIterable<ThreadEvent> }>;
 }
 
+interface MessageOptions extends RunOptions {
+  model: string;
+  stream?: boolean;
+  onUsage?: AIProcessOptions["onUsage"];
+}
+
+function reportUsage(
+  onUsage: AIProcessOptions["onUsage"],
+  model: string,
+  input: CodexInput,
+  output: string,
+  details?: UsageDetails,
+): void {
+  if (!onUsage) return;
+
+  const inputTokens = details?.usage?.input_tokens;
+  const outputTokens = details?.usage?.output_tokens;
+  const inputLength = typeof input === "string"
+    ? input.length
+    : input.reduce((length, part) => length + (part.type === "text" ? part.text.length : 0), 0);
+
+  onUsage({
+    model: modelId(details?.model ?? model),
+    inputTokens: validCount(inputTokens) ? inputTokens : Math.ceil(inputLength / 4),
+    outputTokens: validCount(outputTokens) ? outputTokens : Math.ceil(output.length / 4),
+    estimated: !validCount(inputTokens) || !validCount(outputTokens),
+    calls: 1,
+  });
+}
+
+function modelId(value: string): string {
+  if (typeof value !== "string" || !/^[\w@][\w.:/@+-]{0,159}$/.test(value)) return "unknown";
+
+  if (/(?:^|[/:])(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)|:\/\//i.test(value)) return "unknown";
+
+  return value;
+}
+
+function validCount(value: number | undefined): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 /** Yields the agent's message text as it grows; the last value is the complete response. */
-async function* agentMessages(thread: RunnableThread, input: CodexInput, options: RunOptions): AsyncGenerator<string> {
-  if (!thread.runStreamed) { yield (await thread.run(input, options)).finalResponse; return; }
+async function* agentMessages(
+  thread: RunnableThread,
+  input: CodexInput,
+  { model, onUsage, stream = true, ...options }: MessageOptions,
+): AsyncGenerator<string> {
   let last = "";
-  // The SDK repeats a reasoning item's whole text on each update; only the new part is reported.
-  const reasoned = new Map<string, number>();
-  for await (const event of (await thread.runStreamed(input, options)).events) {
-    if (event.type === "turn.failed") throw new Error(event.error?.message ?? "Codex turn failed");
-    if (event.type === "error") throw new Error(event.message ?? "Codex stream error");
-    if ((event.type === "item.updated" || event.type === "item.completed") && event.item?.type === "reasoning" && typeof event.item.text === "string") {
-      const key = event.item.id ?? "reasoning";
-      const seen = reasoned.get(key) ?? 0;
-      if (event.item.text.length > seen) { options.onReasoning?.(event.item.text.slice(seen)); reasoned.set(key, event.item.text.length); }
-      continue;
-    }
-    if ((event.type === "item.updated" || event.type === "item.completed") && event.item?.type === "agent_message" && typeof event.item.text === "string") {
-      last = event.item.text;
+  let details: UsageDetails | undefined;
+
+  try {
+    if (!stream || !thread.runStreamed) {
+      const result = await thread.run(input, options);
+      details = result;
+      last = result.finalResponse;
       yield last;
+      return;
     }
+
+    // The SDK repeats a reasoning item's whole text on each update.
+    const reasoned = new Map<string, number>();
+    for await (const event of (await thread.runStreamed(input, options)).events) {
+      if (event.type === "turn.completed") {
+        details = event;
+        continue;
+      }
+
+      if (event.type === "turn.failed" || event.type === "error") {
+        if (event.usage) details = event;
+
+        throw new Error(event.error?.message ?? event.message ?? "Codex turn failed");
+      }
+
+      if (event.type !== "item.updated" && event.type !== "item.completed") continue;
+
+      const item = event.item;
+      if (typeof item?.text !== "string") continue;
+
+      if (item.type === "reasoning") {
+        const key = item.id ?? "reasoning";
+        const seen = reasoned.get(key) ?? 0;
+        if (item.text.length > seen) {
+          options.onReasoning?.(item.text.slice(seen));
+          reasoned.set(key, item.text.length);
+        }
+
+        continue;
+      }
+
+      if (item.type === "agent_message") {
+        last = item.text;
+        yield last;
+      }
+    }
+  } catch (error) {
+    if (error instanceof CodexTurnFailure) details = error;
+
+    throw error;
+  } finally {
+    reportUsage(onUsage, model, input, last, details);
   }
 }
 
-async function* streamText(thread: RunnableThread, input: CodexInput, signal?: AbortSignal, onReasoning?: (delta: string) => void): AsyncGenerator<string> {
+async function* streamText(thread: RunnableThread, input: CodexInput, options: MessageOptions): AsyncGenerator<string> {
   let sent = 0;
-  for await (const text of agentMessages(thread, input, { signal, onReasoning })) { if (text.length > sent) { yield text.slice(sent); sent = text.length; } }
+  for await (const text of agentMessages(thread, input, options)) {
+    if (text.length <= sent) continue;
+
+    yield text.slice(sent);
+    sent = text.length;
+  }
 }
 
 /** Decodes the `text` of an incomplete `{"type":"text", ...}` step so it can stream; undefined until the step is known to be text. */

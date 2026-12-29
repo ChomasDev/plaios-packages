@@ -4,9 +4,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
+import type { Environment } from "@plaios/core/domain";
 import type { RemoteDevice } from "./devices.js";
 
 const execFileAsync = promisify(execFile);
+
+export function sshEnvironment(source: Pick<Environment, "get">): NodeJS.ProcessEnv {
+  const values: NodeJS.ProcessEnv = { PATH: source.get("PATH") ?? "/usr/bin:/bin" };
+
+  for (const key of ["HOME", "SSH_AUTH_SOCK"]) {
+    const value = source.get(key);
+    if (value) values[key] = value;
+  }
+
+  return values;
+}
 
 export interface SshExecRequest {
   device: RemoteDevice;
@@ -48,10 +60,11 @@ export function sshArguments(device: RemoteDevice, command: string, keyPath: str
   return [...keyOptions(keyPath), "-p", String(device.port), `${device.user}@${device.host}`, command];
 }
 
-export async function runSsh(request: SshExecRequest): Promise<SshExecResult> {
+export async function runSsh(request: SshExecRequest, source: Environment): Promise<SshExecResult> {
   const key = await materializeKey(request.device);
   try {
     const options: ExecFileOptions = {
+      env: sshEnvironment(source),
       timeout: request.timeoutMs,
       maxBuffer: request.maxOutputBytes,
       windowsHide: true,
@@ -88,13 +101,17 @@ export function scpArguments(
   return [...keyOptions(keyPath), "-P", String(device.port), `${device.user}@${device.host}:${remotePath}`, localPath];
 }
 
-export async function runScp(request: ScpRequest): Promise<void> {
+export async function runScp(request: ScpRequest, source: Environment): Promise<void> {
   const key = await materializeKey(request.device);
   try {
     await execFileAsync(
       "scp",
       scpArguments(request.device, request.remotePath, request.localPath, key.path),
-      { timeout: request.timeoutMs, windowsHide: true },
+      {
+        env: sshEnvironment(source),
+        timeout: request.timeoutMs,
+        windowsHide: true,
+      },
     );
   } finally {
     await key.cleanup();

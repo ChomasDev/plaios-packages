@@ -1,0 +1,143 @@
+schemaVersion: 1
+id: voice-echo
+name: Voice Echo
+version: 0.2.0
+description: Live voice conversations through an Amazon Echo running echo-dot-assist, with full access for the owner's voice only
+interfaces:
+  - id: voice-echo.input
+    kind: input
+    name: VoiceEcho
+    entry: .
+    export: .
+    className: VoiceEcho
+    description: Live conversations with separate owner and guest permissions, approvals and optional screen routing
+    channel: voice-echo
+    surfaces: [network]
+    permissions: [network.outbound]
+    required: [discovery, system2]
+    optional: [memory, env]
+    environmentKeys: [OPENAI_API_KEY]
+    config:
+      - key: host
+        env: VOICE_ECHO_HOST
+        type: string
+        required: true
+        description: IP address of the Echo. It must run echo-dot-assist with PROTO=wyoming and ARGS="-D" in hassmic.conf.
+      - key: port
+        env: VOICE_ECHO_PORT
+        type: number
+        required: false
+        default: 16700
+        description: Port of the Echo's Wyoming server
+      - key: apiKey
+        env: PLAIOS_VOICE_API_KEY
+        type: secret
+        required: false
+        description: OpenAI API key for voice sessions. Defaults to OPENAI_API_KEY.
+      - key: device
+        env: VOICE_ECHO_DEVICE
+        type: string
+        required: false
+        description: Optional fixed device label for display routing. Match the pairing in Main.
+      - key: room
+        env: VOICE_ECHO_ROOM
+        type: string
+        required: false
+        description: Optional room label for display routing. Leave empty for a single Echo and TV.
+      - key: ownerCapabilities
+        env: VOICE_ECHO_OWNER_CAPABILITIES
+        type: string
+        required: false
+        default: "*"
+        description: Comma-separated capability ids you may use by voice. * means all, none means none.
+      - key: guestCapabilities
+        env: VOICE_ECHO_GUEST_CAPABILITIES
+        type: string
+        required: false
+        default: home-assistant.control
+        description: Comma-separated capability ids for unrecognised voices. none disables them. Screen presentation is always owner-only.
+      - key: guestBlockedDomains
+        env: VOICE_ECHO_GUEST_BLOCKED_DOMAINS
+        type: string
+        required: false
+        default: lock,cover,camera
+        description: Home Assistant domains guests may not touch, comma-separated. Add script and scene if yours open doors. none lifts the block.
+      - key: speakerThreshold
+        env: VOICE_ECHO_SPEAKER_THRESHOLD
+        type: number
+        required: false
+        default: 0.6
+        description: How closely a voice must match yours, from 0.3 to 1. Higher is safer but refuses you more often.
+      - key: system2Instance
+        type: string
+        required: false
+        description: Instance id of the System 2 model that carries out requests; empty uses the active one. A fast model answers sooner.
+      - key: liveModel
+        env: VOICE_ECHO_LIVE_MODEL
+        type: string
+        required: false
+        default: gpt-live-1.2
+        description: OpenAI GPT-Live model that listens and speaks
+      - key: voice
+        env: VOICE_ECHO_VOICE
+        type: string
+        required: false
+        default: marin
+        description: OpenAI voice name or saved GPT-Live voice_ ID
+      - key: profile
+        type: string
+        required: false
+        description: Use morbida for a warm, expressive voice with gentle treble compression. Leave empty for unprocessed audio.
+      - key: language
+        env: VOICE_ECHO_LANGUAGE
+        type: string
+        required: false
+        default: it
+        description: Spoken language as an ISO-639-1 code
+      - key: instructions
+        type: string
+        required: false
+        description: Extra instructions for the voice, such as its tone or the names of the people at home
+      - key: idleSeconds
+        env: VOICE_ECHO_IDLE_SECONDS
+        type: number
+        required: false
+        default: 10
+        description: Seconds of silence that end a conversation. OpenAI bills silence too.
+      - key: dailyMinutes
+        env: VOICE_ECHO_DAILY_MINUTES
+        type: number
+        required: false
+        default: 60
+        description: Conversation minutes allowed per day; about 0.05 dollars each
+      - key: bargeInLevel
+        env: VOICE_ECHO_BARGE_IN_LEVEL
+        type: number
+        required: false
+        default: 0.02
+        description: How loud you must be to interrupt a reply, from 0 to 1. Raise it if the Echo interrupts itself.
+    startup:
+      when: ifConfigured
+    web:
+      entry: ./web/input
+      export: default
+      styles: ./web/styles.css
+  - id: voice-echo.output
+    kind: output
+    name: VoiceEcho
+    entry: .
+    export: .
+    className: VoiceEcho
+    description: Speaks messages on the Echo, inside the current conversation or on their own. Uses the input's settings.
+    channel: voice-echo
+    surfaces: [network]
+    permissions: [network.outbound]
+    required: [input, discovery, system2]
+    optional: [memory, env]
+    environmentKeys: [OPENAI_API_KEY]
+    startup:
+      when: ifConfigured
+    web:
+      entry: ./web/output
+      export: default
+      styles: ./web/styles.css

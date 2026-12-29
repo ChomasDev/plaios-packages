@@ -88,7 +88,6 @@ function useStoredSearch(searchId: string | undefined, search: ((id: string) => 
     );
     return () => { alive = false; };
     // The bridge recreates `search` on every data refresh; one load per id is enough.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchId, ready]);
   return load;
 }

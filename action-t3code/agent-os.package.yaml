@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: action-t3code
 name: T3 Code
-version: 0.1.2
+version: 0.1.3
 description: Launch coding agents, manage projects and repos, and open projects in T3 Code on a Mac over Tailscale
 interfaces:
   - id: t3code.control
@@ -13,6 +13,7 @@ interfaces:
     description: Talks to the T3 Code MCP server on the Mac; opens projects in the desktop app through the paired SSH Mac
     surfaces: [network, desktop]
     permissions: [network.http, network.ssh, remote.control, code.agents]
+    environmentKeys: [HOME, PATH, SSH_AUTH_SOCK, SSH_DEVICE_ID, SSH_DEVICE_NAME, SSH_OS, SSH_PORT, SSH_PRIVATE_KEY]
     required: [env]
     config:
       - key: url
@@ -34,7 +35,7 @@ interfaces:
         env: SSH_HOST
         type: string
         required: false
-        description: Mac hostname or Tailscale IP for open_project (same as action-ssh)
+        description: Mac hostname or Tailscale IP for open_project
       - key: user
         env: SSH_USER
         type: string
@@ -49,7 +50,7 @@ interfaces:
         env: SSH_DEVICES
         type: string
         required: false
-        description: JSON array of action-ssh devices, instead of host/user
+        description: JSON array of paired SSH devices, instead of host/user
     capability:
       id: t3code.control
       version: 1.0.0
@@ -57,6 +58,9 @@ interfaces:
       description: Launch coding agents and manage projects in T3 Code on the user's Mac
       permissions: [network.http, network.ssh, remote.control, code.agents]
       tags: [t3, t3code, code, coding, agent, repo, repository, project, progetto, apri, open, mac, git, clone]
-      execution: { timeoutMs: 60000, idempotent: false }
+      execution:
+        timeoutMs: 60000
+        idempotent: false
+        idempotentActions: [list_projects, read_thread, list_threads]
     startup: { when: ifConfigured }
     web: { entry: ./web/action, export: default, styles: ./web/styles.css }

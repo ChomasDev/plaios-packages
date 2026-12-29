@@ -1,7 +1,7 @@
 {
   "name": "@plaios/voice-live",
-  "version": "0.1.8",
-  "description": "Live voice input: OpenAI Realtime (WebRTC) agent that speaks in real time and calls every PLAIOS capability as a tool",
+  "version": "0.2.0",
+  "description": "Live voice input with OpenAI Realtime or GPT-Live, owner-scoped tools and display routing",
   "keywords": ["plaios", "voice", "realtime", "openai", "input"],
   "private": false,
   "type": "module",
@@ -15,18 +15,20 @@
     "./web/styles.css": "./web/styles.css"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "test": "pnpm build && node --test dist/test/voice-live.test.js",
+    "build": "tsc -p tsconfig.json && esbuild src/worklet.ts --bundle --platform=browser --target=es2022 --format=esm --outfile=dist/src/worklet.js --sourcemap",
+    "test": "pnpm build && node --test dist/test/*.test.js",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@plaios/core": "workspace:*",
-    "@plaios/microfrontend": "workspace:*"
+    "@plaios/microfrontend": "workspace:*",
+    "@plaios/voice-profile": "workspace:*"
   },
   "peerDependencies": { "react": ">=19.0.0" },
   "devDependencies": {
     "@types/node": "24.13.3",
     "@types/react": "^19.0.0",
+    "esbuild": "^0.25.0",
     "react": "19.2.4",
     "typescript": "7.0.2"
   },

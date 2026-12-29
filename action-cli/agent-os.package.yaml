@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: action-cli
 name: CLI Inspector
-version: 0.3.0
+version: 0.4.0
 description: Runs commands on the server in full, read-only or allowlist mode, never forwarding secrets
 interfaces:
   - id: action-cli.action
@@ -14,11 +14,12 @@ interfaces:
     surfaces: [cli, local, filesystem]
     permissions: [cli.execute, filesystem.read]
     required: [env]
+    environmentKeys: [PATH, LANG, LC_ALL, LC_CTYPE, TERM, TZ]
     config:
       - key: mode
         type: string
         required: false
-        default: full
+        default: allowlist
         description: "full runs any command; read-only runs inspection tools on any path; allowlist runs only allowedCommands inside the workspace"
       - key: allowedCommands
         type: string

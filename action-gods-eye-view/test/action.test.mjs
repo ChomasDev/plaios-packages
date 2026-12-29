@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test from "node:test";
-
+import { fileURLToPath } from "node:url";
 import {
   GodsEyeViewCapability,
   buildGodsEyeViewUrl,
@@ -11,6 +12,22 @@ import {
 
 const context = { runId: "run-1", callId: "call-1", startedAt: new Date() };
 const env = { get: () => undefined };
+const view = { query: "Treviso", location: "Treviso", layer: "flights", deviceId: null };
+
+test("the compiled server can resolve the bundled app without loading its providers", () => {
+  const require = createRequire(new URL("../dist/src/server.js", import.meta.url));
+
+  for (const path of [
+    "package.json",
+    "build/vite.js",
+    "server/providers/local.js",
+    "server/standalone/api-not-found.js",
+  ]) {
+    const expected = new URL(`../vendor/gods-eye-view/${path}`, import.meta.url);
+
+    assert.equal(require.resolve(`#vendor/${path}`), fileURLToPath(expected));
+  }
+});
 
 test("builds a God's Eye View v2 camera share link", () => {
   const url = new URL(buildGodsEyeViewUrl({
@@ -65,22 +82,109 @@ test("opens the Treviso view and honestly reports upstream CCTV coverage", async
   assert.match(result.data.coverageNotice, /does not currently list this area/i);
 });
 
-test("stores the occhio di dio procedural protocol", async () => {
-  const nodes = [];
-  const entries = [];
+test("opens a URL with the configured SSH device and exposes only dashboard fields", async () => {
+  const calls = [];
   const action = new GodsEyeViewCapability({
     env,
-    memory: {
-      async upsertNode(node) { nodes.push(node); },
-      async remember(entry) { entries.push(entry); },
+    bundledServer: false,
+    launchMode: "ssh",
+    defaultDeviceId: "Studio",
+    devices: [
+      { id: "mac", name: "Studio", host: "studio.invalid", user: "test", os: "mac", privateKey: "test-key" },
+      { id: "pc", name: "PC", host: "pc.invalid", user: "test", os: "linux", privateKeyPath: "/tmp/test-key" },
+    ],
+    timeoutMs: 2345,
+    maxOutputBytes: 4096,
+    ssh: async (request) => {
+      calls.push(request);
+      return { stdout: "", stderr: "", code: 0 };
     },
-    launchMode: "link",
   });
+
   const dashboard = await action.microfrontendData();
-  assert.equal(dashboard.protocolReady, true);
-  assert.equal(nodes[0].label, "occhio di dio");
-  assert.equal(nodes[0].metadata.capabilityId, "gods-eye-view.open");
-  assert.equal(entries[0].kind, "procedural");
+  const first = await dashboard.actions.open(view);
+  const second = await action.execute({ ...view, deviceId: "pc" }, context);
+
+  assert.deepEqual(dashboard.pairedDevices, [
+    { id: "mac", name: "Studio", os: "macos" },
+    { id: "pc", name: "PC", os: "linux" },
+  ]);
+  assert.equal(first.opened, true);
+  assert.equal(first.deviceId, "mac");
+  assert.equal(second.data.deviceId, "pc");
+  assert.equal(calls[0].command, `open '${first.url}'`);
+  assert.equal(calls[1].command, `xdg-open '${second.data.url}' || true`);
+  assert.equal(calls[0].timeoutMs, 2345);
+  assert.equal(calls[0].maxOutputBytes, 4096);
+});
+
+test("a remote failure keeps the embedded view available without opening a local browser", async () => {
+  const calls = [];
+  const action = new GodsEyeViewCapability({
+    env,
+    bundledServer: false,
+    launchMode: "ssh",
+    devices: "ignored by an injected client",
+    remote: {
+      listDevices: () => [{ id: "mac", name: "Studio", os: "macos", privateKey: "hidden" }],
+      async execute(input, executionContext) {
+        calls.push({ input, executionContext });
+        return { success: false, error: { code: "OFFLINE", message: "Mac offline" } };
+      },
+    },
+  });
+
+  const result = await action.execute({ ...view, deviceId: "mac" }, context);
+  await action.execute({ ...view, openOnMac: false }, context);
+  const dashboard = await action.microfrontendData();
+
+  assert.equal(result.data.opened, false);
+  assert.match(result.data.summary, /Mac offline/);
+  assert.deepEqual(dashboard.pairedDevices, [{ id: "mac", name: "Studio", os: "macos" }]);
+  assert.equal((await dashboard.actions.sync(0)).commands.length, 2);
+  assert.deepEqual(calls, [{
+    input: { action: "open_url", deviceId: "mac", command: result.data.url, text: result.data.url },
+    executionContext: context,
+  }]);
+});
+
+test("stores the same trigger independently for each host owner through Memory.remember", async () => {
+  const entries = new Map();
+  const memory = {
+    async remember(entry) { entries.set(entry.id, entry); },
+    async upsertNode() { assert.fail("Storage-specific methods are outside the memory contract"); },
+  };
+
+  for (const ownerId of ["one:primary", "two", "one:primary"]) {
+    const action = new GodsEyeViewCapability({ env, memory, ownerId, launchMode: "link" });
+    const dashboard = await action.microfrontendData();
+    assert.equal(dashboard.protocolReady, true);
+    const entry = entries.get(`protocol:${encodeURIComponent(ownerId)}:occhio-di-dio`);
+    assert.equal(entry.userId, ownerId);
+    assert.equal(entry.kind, "procedural");
+    assert.equal(entry.metadata.trigger, "occhio di dio");
+    assert.equal(entry.metadata.capabilityId, "gods-eye-view.open");
+    assert.equal(entry.metadata.entities[0].name, "occhio di dio");
+  }
+
+  assert.equal(entries.size, 2);
+});
+
+test("without an identified owner, a trigger or storage, the dashboard reports no saved protocol", async () => {
+  let writes = 0;
+  const memory = { async remember() { writes++; } };
+
+  for (const options of [
+    ...[undefined, "guest", "anonymous", "unknown", "plaios-session:test"].map((ownerId) => ({ ownerId, memory })),
+    { ownerId: "owner", protocolTrigger: "  ", memory },
+    { ownerId: "owner" },
+    { ownerId: "owner", memory: { async remember() { throw new Error("offline"); } } },
+  ]) {
+    const action = new GodsEyeViewCapability({ env, ...options, launchMode: "link" });
+    assert.equal((await action.microfrontendData()).protocolReady, false);
+  }
+
+  assert.equal(writes, 0);
 });
 
 test("queues native globe commands for the embedded AI bridge", async () => {

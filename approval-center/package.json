@@ -1,0 +1,46 @@
+{
+  "name": "@plaios/approval-center",
+  "version": "0.1.0",
+  "description": "Owner review and single-use approval of sensitive PLAIOS actions",
+  "keywords": ["plaios", "approvals", "owner", "permissions"],
+  "plaios": {
+    "setup": [{
+      "step": "tool",
+      "label": "Approval center",
+      "hint": "Review sensitive actions before they run",
+      "components": [{ "interface": "approval-center.approvals", "instanceId": "approvals:main" }],
+      "secrets": []
+    }]
+  },
+  "private": false,
+  "type": "module",
+  "sideEffects": ["**/*.css"],
+  "files": ["dist", "web", "agent-os.package.yaml", "README.md"],
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/src/index.d.ts", "import": "./dist/src/index.js" },
+    "./web/approvals": { "types": "./dist/web/approvals/index.d.ts", "import": "./dist/web/approvals/index.js" },
+    "./web/styles.css": "./web/styles.css"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@plaios/core": "workspace:*",
+    "@plaios/microfrontend": "workspace:*"
+  },
+  "peerDependencies": { "react": ">=19.0.0" },
+  "devDependencies": {
+    "@plaios/sqlite": "workspace:*",
+    "@types/node": "24.13.3",
+    "@types/react": "^19.0.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "typescript": "7.0.2"
+  },
+  "engines": { "node": ">=22.5.0" },
+  "publishConfig": { "access": "public" }
+}

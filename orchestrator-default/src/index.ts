@@ -1,14 +1,14 @@
 import type {
   AIFunctionDefinition,
   AIProvider,
-  CapabilityDiscovery,
+  CapabilityCatalog,
   CapabilityManifest,
   InputMessage,
   MemoryProposal,
   OrchestrationDecision,
   Orchestrator,
   OrchestratorOptions,
-  OutputInterface,
+  OutputTarget,
 } from "@plaios/core";
 import {
   createMemoryProposalSchema,
@@ -18,7 +18,7 @@ import {
 
 export interface DefaultOrchestratorOptions {
   model: AIProvider;
-  capabilityDiscovery: CapabilityDiscovery;
+  capabilityDiscovery: CapabilityCatalog;
   minCapabilities?: number;
   maxCapabilities?: number;
   instructions?: string;
@@ -47,7 +47,7 @@ const defaultInstructions = [
 
 export class DefaultOrchestrator implements Orchestrator {
   private readonly model: AIProvider;
-  private readonly capabilityDiscovery: CapabilityDiscovery;
+  private readonly capabilityDiscovery: CapabilityCatalog;
   private readonly minCapabilities: number;
   private readonly maxCapabilities: number;
   private readonly instructions: string;
@@ -81,7 +81,7 @@ export class DefaultOrchestrator implements Orchestrator {
 
   async orchestrate(
     message: InputMessage,
-    outputs: readonly OutputInterface[],
+    outputs: readonly OutputTarget[],
     options: OrchestratorOptions = {},
   ): Promise<OrchestrationDecision> {
     if (outputs.length === 0) throw new Error("DefaultOrchestrator requires at least one output");
@@ -264,7 +264,7 @@ function baselineCapabilityIds(
 function createRoutingPrompt(
   message: InputMessage,
   capabilities: readonly CapabilityManifest[],
-  outputs: readonly OutputInterface[],
+  outputs: readonly OutputTarget[],
 ): string {
   const history = Array.isArray(message.metadata?.conversationHistory)
     ? message.metadata.conversationHistory
@@ -326,8 +326,8 @@ const DURABLE_MEMORY_SIGNALS = [
 ];
 function selectFallbackOutput(
   message: InputMessage,
-  outputs: readonly OutputInterface[],
-): OutputInterface {
+  outputs: readonly OutputTarget[],
+): OutputTarget {
   const preferred = message.metadata?.preferredOutputChannel;
   return (
     (typeof preferred === "string"
@@ -339,8 +339,8 @@ function selectFallbackOutput(
 }
 function selectExplicitDeliveryOutput(
   message: InputMessage,
-  outputs: readonly OutputInterface[],
-): OutputInterface | undefined {
+  outputs: readonly OutputTarget[],
+): OutputTarget | undefined {
   const text = currentUserText(message).toLowerCase();
   if (!DELIVERY_INTENT.test(text)) return undefined;
   return outputs.find(

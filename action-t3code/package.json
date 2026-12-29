@@ -1,6 +1,6 @@
 {
   "name": "@plaios/action-t3code",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Drive T3 Code on a Mac over Tailscale: launch coding agents, manage projects and repos, open a project in the desktop app",
   "keywords": [
     "plaios",
@@ -41,10 +41,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@plaios/action-ssh": "workspace:*",
-    "@plaios/core": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.1",
-    "@plaios/microfrontend": "workspace:*"
+    "@plaios/core": "workspace:*",
+    "@plaios/microfrontend": "workspace:*",
+    "@plaios/remote-client": "workspace:*"
   },
   "peerDependencies": {
     "react": ">=19.0.0"

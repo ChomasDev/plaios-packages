@@ -1,6 +1,6 @@
 {
   "name": "@plaios/jev-orchestrator",
-  "version": "0.1.10",
+  "version": "0.2.0",
   "description": "TypeSafe Jev orchestrator that can send natural-language commands directly to capabilities",
   "keywords": ["plaios", "capability", "orchestrator", "jev", "typesafe"],
   "private": false,
@@ -11,7 +11,8 @@
   "files": [
     "dist",
     "web",
-    "agent-os.package.yaml"
+    "agent-os.package.yaml",
+    "README.md"
   ],
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",

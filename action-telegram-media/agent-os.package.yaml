@@ -1,0 +1,45 @@
+schemaVersion: 1
+id: action-telegram-media
+name: Telegram attachments
+version: 0.1.0
+description: Deliver requested photos, videos and documents to the owner's private Telegram chat
+interfaces:
+  - id: action-telegram-media.action
+    kind: action
+    name: TelegramMediaCapability
+    entry: .
+    export: .
+    className: TelegramMediaCapability
+    description: Send an export or a generated text file as a Telegram attachment
+    surfaces: [network, filesystem]
+    permissions: [filesystem.read, network.outbound]
+    required: [env]
+    config:
+      - key: botToken
+        env: TELEGRAM_BOT_TOKEN
+        type: secret
+        required: true
+        description: Use the same bot token as the Telegram input. Prefer the environment variable.
+      - key: chatId
+        env: TELEGRAM_CHAT_ID
+        type: secret
+        required: true
+        description: Positive numeric ID of the owner's private chat. Prefer the environment variable.
+      - key: outboxDirectory
+        type: string
+        default: .agent-os/data/telegram/outbox
+        description: Dedicated folder for finished exports, relative to the project root
+      - key: timeoutMs
+        type: number
+        default: 45000
+        description: Time limit for one attachment in milliseconds, up to 120000
+    capability:
+      id: telegram.send-media
+      version: 0.1.0
+      name: send_telegram_media
+      description: Only on explicit owner request, send TXT, MD or CSV from text or upload a file prepared in .agent-os/data/telegram/outbox.
+      permissions: [filesystem.read, network.outbound]
+      tags: [telegram, allegato, file, foto, immagine, video, pdf, document, csv, attachment]
+      execution: { timeoutMs: 45000, idempotent: false }
+    startup: { when: ifConfigured }
+    web: { entry: ./web/action, export: default, styles: ./web/styles.css }

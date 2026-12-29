@@ -2,6 +2,7 @@ import type { MemoryQuery } from "@plaios/core/domain";
 import { CandidateSelector } from "./candidate-selector.js";
 import type { RankedNode, StoredNode } from "./internal-types.js";
 import { bounded, type ResolvedGraphOptions } from "./options.js";
+import { belongsTo, sameScope, validIdentity } from "./graph-values.js";
 import { GraphStore } from "./graph-store.js";
 import type { EmbeddingProvider } from "./types.js";
 
@@ -39,22 +40,27 @@ export class GraphRetriever {
     return ranked.slice(0, limit);
   }
 
-  async reinforce(nodes: readonly StoredNode[]): Promise<void> {
-    if (this.options.accessBoost === 0 || nodes.length === 0) return;
+  async reinforce(nodes: readonly Pick<StoredNode, "id" | "userId" | "sessionId">[]): Promise<void> {
+    for (const candidate of nodes) {
+      const current = await this.store.node(candidate.id);
+
+      if (!current || !sameScope(candidate, current)) continue;
+
+      await this.recordAccess(current);
+    }
+  }
+
+  async recordAccess(current: StoredNode): Promise<void> {
+    if (!this.options.accessBoost || (current.userId !== null && !belongsTo(current, current.userId))) return;
 
     const now = this.options.clock();
-    await Promise.all(nodes.map(async (candidate) => {
-      const current = await this.store.node(candidate.id);
-      if (!current) return;
-
-      await this.store.updateNode(current.id, {
-        weight: this.weight(current, now) + this.options.accessBoost,
-        accessCount: current.accessCount + 1,
-        lastAccessedAt: now,
-        weightUpdatedAt: now,
-        updatedAt: now,
-      });
-    }));
+    await this.store.updateNode(current, {
+      weight: this.weight(current, now) + this.options.accessBoost,
+      accessCount: current.accessCount + 1,
+      lastAccessedAt: now,
+      weightUpdatedAt: now,
+      updatedAt: now,
+    });
   }
 
   weight(node: StoredNode, at: Date): number {
@@ -77,14 +83,17 @@ export class GraphRetriever {
 
       const next = new Map<string, RankedNode>();
       for (const parent of frontier) {
-        const edges = await this.store.incidentEdges(parent.node.id);
+        const edges = await this.store.incidentEdges(parent.node.id, query);
         const hubPenalty = 1 / Math.sqrt(Math.max(1, edges.length));
         for (const edge of edges) {
+          if (query.userId !== undefined && !validIdentity(query.userId, edge.metadata)) continue;
+
           const id = adjacentNodeId(edge, parent.node.id);
           if (!id) continue;
 
           const neighbor = nodes.get(id) ?? await this.store.node(id);
-          if (!neighbor) continue;
+          if (!neighbor || !sameScope(parent.node, neighbor)) continue;
+
           nodes.set(id, neighbor);
           if (!this.candidates.matches(neighbor, query, now)) continue;
 

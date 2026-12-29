@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import cron, { type ScheduledTask } from "node-cron";
 import type {
   AIFunctionDefinition,
+  CanvasContext,
+  CanvasContributor,
+  CanvasSuggestion,
   Capability,
   CapabilityExecutionContext,
   CapabilityManifest,
@@ -16,6 +19,7 @@ import type {
 } from "@plaios/core/domain";
 
 const TABLE = "predictions";
+const OWNER_TABLE = "prediction_owner";
 const CHAT_NAMESPACE = "chat-history";
 const DAY_MINUTES = 24 * 60;
 const MAX_MESSAGES = 1_000;
@@ -63,6 +67,7 @@ export interface PatternPredictorOptions {
   memory: Memory;
   system2: System2;
   userId: string;
+  ownerId?: string;
   outputChannel: string;
   scheduler?: CronScheduler;
   timezone?: string;
@@ -261,7 +266,7 @@ const CHECK_FUNCTION: AIFunctionDefinition<{ messages: number[] }> = {
 
 /** One live instance is both the proactive input and the predictions.manage tool. */
 export class PatternPredictorAdapter
-  implements InputInterface, Capability<ManagePredictionsInput, ManagePredictionsOutput>
+  implements InputInterface, CanvasContributor, Capability<ManagePredictionsInput, ManagePredictionsOutput>
 {
   readonly channel = "pattern-predictor" as const;
   readonly manifest = manifest;
@@ -271,6 +276,7 @@ export class PatternPredictorAdapter
   private readonly system2: System2;
   private readonly scheduler: CronScheduler;
   private readonly userId: string;
+  private readonly ownerId?: string;
   private readonly outputChannel: string;
   private readonly timezone: string;
   private readonly analysisCron: string;
@@ -279,7 +285,7 @@ export class PatternPredictorAdapter
   private readonly windowMinutes: number;
   private readonly leadMinutes: number;
   private readonly clock: () => Date;
-  private readonly ready: Promise<void>;
+  private ready?: Promise<void>;
   private readonly tasks = new Map<string, ScheduledTask>();
   private listening = false;
   private listener?: InputListener;
@@ -295,6 +301,7 @@ export class PatternPredictorAdapter
     this.system2 = options.system2;
     this.scheduler = options.scheduler ?? cron;
     this.userId = requiredText(options.userId, "userId");
+    this.ownerId = options.ownerId;
     this.outputChannel = requiredText(options.outputChannel, "outputChannel");
     this.timezone = options.timezone?.trim() || "Europe/Rome";
     this.analysisCron = options.analysisCron?.trim() || "0 4 * * *";
@@ -307,7 +314,6 @@ export class PatternPredictorAdapter
     if (!this.scheduler.validate(this.analysisCron)) {
       throw new Error(`Invalid analysisCron: "${this.analysisCron}"`);
     }
-    this.ready = this.initializeDatabase();
   }
 
   async start(listener: InputListener): Promise<void> {
@@ -351,6 +357,11 @@ export class PatternPredictorAdapter
     context: CapabilityExecutionContext,
   ): Promise<CapabilityResult<ManagePredictionsOutput>> {
     if (context.signal?.aborted) return failure("PREDICTION_ABORTED", "Prediction operation was aborted");
+
+    if (!this.owns(context)) {
+      return failure("PREDICTION_FORBIDDEN", "Only the configured user can manage predictions");
+    }
+
     try {
       switch (input.action) {
         case "list": {
@@ -408,7 +419,44 @@ export class PatternPredictorAdapter
     return DOCS;
   }
 
+  private owns({ userId, guest, metadata }: Pick<InputMessage, "userId" | "guest" | "metadata">): boolean {
+    if (guest || metadata?.guest || metadata?.anonymous) return false;
+
+    return userId === this.userId
+      && (this.ownerId === undefined || this.ownerId === userId)
+      && !/^(?:guest|anon|anonymous|unknown)$|^plaios-session:|\p{Cc}|\p{Cf}/iu.test(userId);
+  }
+
+  async canvasSuggestions(context: CanvasContext): Promise<CanvasSuggestion[]> {
+    if (!this.owns(context) || context.signal?.aborted) return [];
+
+    const predictions = await this.listPredictions();
+    if (context.signal?.aborted) return [];
+
+    return predictions.filter(({ status }) => status === "active").map((prediction) => ({
+      id: prediction.id,
+      title: prediction.description,
+      prompt: prediction.actionPrompt,
+      minuteOfDay: prediction.minuteOfDay,
+      weekdays: prediction.weekdays,
+      timezone: prediction.timezone,
+      ...(prediction.occurrences > 0 ? { detail: `visto in ${prediction.occurrences} giorni` } : {}),
+    }));
+  }
+
+  async dismissCanvasSuggestion(context: CanvasContext, id: string): Promise<boolean> {
+    if (!this.owns(context) || context.signal?.aborted || !id) return false;
+
+    await this.ensureReady();
+    const row = await this.database.get<PredictionRow>(TABLE, id);
+    if (row?.status !== "active" || context.signal?.aborted) return false;
+
+    return this.writeStatus(id, "dismissed");
+  }
+
   async microfrontendData() {
+    if (!this.owns({ userId: this.ownerId })) throw new Error("The prediction dashboard requires its configured owner");
+
     const predictions = await this.listPredictions();
     // Every action answers with the refreshed dashboard.
     const then = <T extends unknown[]>(work: (...args: T) => Promise<unknown>) =>
@@ -430,7 +478,7 @@ export class PatternPredictorAdapter
   }
 
   async listPredictions(): Promise<Prediction[]> {
-    await this.ready;
+    await this.ensureReady();
     const rows = await this.database.get<PredictionRow>(TABLE, {
       orderBy: [{ field: "createdAt", direction: "asc" }],
     });
@@ -555,9 +603,22 @@ export class PatternPredictorAdapter
     return true;
   }
 
-  private initializeDatabase(): Promise<void> {
-    return this.database.init({
+  private ensureReady(): Promise<void> {
+    return this.ready ??= this.initializeDatabase();
+  }
+
+  private async initializeDatabase(): Promise<void> {
+    if (!this.owns({ userId: this.userId })) throw new Error("The configured prediction owner is invalid");
+
+    await this.database.init({
       tables: {
+        [OWNER_TABLE]: {
+          primaryKey: "id",
+          columns: {
+            id: { type: "string", required: true },
+            userId: { type: "string", required: true },
+          },
+        },
         [TABLE]: {
           primaryKey: "id",
           columns: {
@@ -580,9 +641,18 @@ export class PatternPredictorAdapter
         },
       },
     });
+
+    // Older instances have one unlabelled set of predictions. Bind it once to the configured user.
+    const owner = await this.database.get(OWNER_TABLE, "owner");
+    if (!owner) {
+      await this.database.add(OWNER_TABLE, { id: "owner", userId: this.userId });
+    } else if (owner.userId !== this.userId) {
+      throw new Error("This prediction database belongs to another user. Configure a separate instance.");
+    }
   }
 
   private async userMessages(since: Date): Promise<ChatMessage[]> {
+    await this.ensureReady();
     const entries = await this.memory.recall({
       userId: this.userId,
       kinds: ["working"],
@@ -591,7 +661,8 @@ export class PatternPredictorAdapter
       order: "newest",
     });
     return entries
-      .filter(({ metadata }) => metadata?.proactive !== true && !PROACTIVE_CHANNELS.has(String(metadata?.channel)))
+      .filter(({ userId, metadata }) => userId === this.userId && !metadata?.guest && !metadata?.anonymous
+        && metadata?.proactive !== true && !PROACTIVE_CHANNELS.has(String(metadata?.channel)))
       .map(({ id, content, createdAt }) => ({
         id,
         text: (typeof content === "string" ? content : JSON.stringify(content)).replace(/\s+/g, " ").trim(),
@@ -665,18 +736,25 @@ export class PatternPredictorAdapter
   private async setStatus(idOrKey: string, status: PredictionStatus): Promise<Prediction | undefined> {
     const prediction = await this.getPrediction(idOrKey);
     if (!prediction) return undefined;
-    await this.database.update<PredictionRow>(TABLE, prediction.id, {
+    await this.writeStatus(prediction.id, status);
+    return this.getPrediction(prediction.id);
+  }
+
+  private async writeStatus(id: string, status: PredictionStatus): Promise<boolean> {
+    const updated = await this.database.update<PredictionRow>(TABLE, id, {
       status,
       ...(status === "active" ? { ignoredCount: 0 } : {}),
       updatedAt: this.clock(),
     });
+    if (!updated) return false;
+
     await this.reschedule();
-    return this.getPrediction(prediction.id);
+    return true;
   }
 
   private async getPrediction(idOrKey: string): Promise<Prediction | undefined> {
     const target = requiredText(idOrKey, "idOrKey");
-    await this.ready;
+    await this.ensureReady();
     const byId = await this.database.get<PredictionRow>(TABLE, target);
     if (byId) return mapRow(byId);
     const [byKey] = await this.database.get<PredictionRow>(TABLE, { where: { key: slug(target) }, limit: 1 });

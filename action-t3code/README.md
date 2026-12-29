@@ -15,7 +15,7 @@ Lets the PLAIOS agent drive T3 Code on your Mac over Tailscale: launch coding ag
 3. Configure the package:
    - `T3_MCP_URL`: `https://<mac>.<tailnet>.ts.net/mcp`, or `http://<mac tailscale ip>:3773/mcp` when the server has MagicDNS off (the villa server does)
    - `T3_MCP_TOKEN`: the token (secret)
-   - Mac SSH for `open_project` (it runs `t3 app <path>` there): `host`, `user`, `privateKeyPath` as in `action-ssh` (or `SSH_*` env vars).
+   - For `open_project`, configure the Mac with `host`, `user` and `privateKeyPath` or the corresponding `SSH_*` environment variables. With several Macs in `SSH_DEVICES`, set `T3_SSH_DEVICE` to an id or name.
 
 Agents started with this token cannot go above `approval-required` mode: T3 asks you to approve edits.
 

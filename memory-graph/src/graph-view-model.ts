@@ -21,6 +21,32 @@ export interface GraphEdgeDto {
   weight: number;
 }
 
+export interface GraphImageDto {
+  id: string;
+  nodeId: string;
+  role: string;
+  caption: string;
+  mimeType: string;
+  bytes: number;
+  createdAt: string;
+}
+
+export interface ImageFields {
+  caption?: string | null;
+  role?: string | null;
+}
+
+export interface GraphImageQueries {
+  images: (nodeId: string) => Promise<GraphImageDto[]>;
+  image: (id: string) => Promise<string>;
+}
+
+export interface GraphImageActions {
+  addImage: (input: ImageFields & { nodeId: string; dataUrl: string }) => Promise<GraphImageDto[]>;
+  updateImage: (input: ImageFields & { id: string }) => Promise<GraphImageDto[]>;
+  removeImage: (id: string) => Promise<GraphImageDto[]>;
+}
+
 export interface ThreeGraphNode extends GraphNodeDto {
   color: string;
   searchable: string;
@@ -50,11 +76,12 @@ export interface GraphData {
   totalNodes: number;
   totalEdges: number;
   nodeLimit: number;
-  actions?: {
+  queries?: GraphImageQueries;
+  actions?: GraphImageActions & {
     refresh: () => Promise<GraphData>;
     forget: (id: string) => Promise<GraphData>;
     clear: () => Promise<GraphData>;
-    remember: (input: { content: string; userId?: string }) => Promise<GraphData>;
+    remember: (input: { content: string }) => Promise<GraphData>;
   };
 }
 

@@ -1,17 +1,14 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-
-import {
-  SshCapability,
-  type SshCapabilityOptions,
-} from "@plaios/action-ssh";
 import type {
   Capability,
   CapabilityExecutionContext,
   CapabilityManifest,
   CapabilityResult,
-  Environment,
+  Memory,
+  RemoteClient,
 } from "@plaios/core/domain";
+import { SshRemoteClient, type SshClientOptions } from "@plaios/remote-client";
 import { BundledGodsEyeViewServer } from "./server.js";
 
 export type GodsEyeViewLayer =
@@ -89,23 +86,7 @@ export interface GodsEyeViewDashboard {
   };
 }
 
-export interface ProtocolMemory {
-  remember?(entry: {
-    id: string;
-    kind: "procedural";
-    content: string;
-    createdAt: Date;
-    metadata: Record<string, unknown>;
-  }): Promise<void>;
-  upsertNode?(node: {
-    id: string;
-    type: string;
-    label: string;
-    data: Record<string, unknown>;
-    kind: "procedural";
-    metadata: Record<string, unknown>;
-  }): Promise<unknown>;
-}
+export type ProtocolMemory = Pick<Memory, "remember">;
 
 export interface UrlOpenResult {
   opened: boolean;
@@ -113,21 +94,10 @@ export interface UrlOpenResult {
   message?: string;
 }
 
-export interface GodsEyeViewCapabilityOptions
-  extends Pick<
-    SshCapabilityOptions,
-    | "devices"
-    | "host"
-    | "user"
-    | "port"
-    | "privateKey"
-    | "privateKeyPath"
-    | "ssh"
-    | "timeoutMs"
-    | "maxOutputBytes"
-  > {
-  env: Environment;
+export interface GodsEyeViewCapabilityOptions extends Omit<SshClientOptions, "scp"> {
+  remote?: RemoteClient;
   memory?: ProtocolMemory;
+  ownerId?: string;
   baseUrl?: string;
   repositoryUrl?: string;
   protocolTrigger?: string;
@@ -362,12 +332,11 @@ export class GodsEyeViewCapability
   private readonly launchMode: LaunchMode;
   private readonly fetcher: typeof fetch;
   private readonly timeoutMs: number;
-  private readonly remote: SshCapability;
+  private readonly remote: RemoteClient;
   private readonly urlOpener: GodsEyeViewCapabilityOptions["urlOpener"];
   private readonly protocolReady: Promise<boolean>;
   private readonly bundledServer: BundledGodsEyeViewServer | null;
   private readonly mapboxAccessToken: string | undefined;
-  private serverReady = false;
   private serverError: string | null = null;
   private sequence = 0;
   private readonly commandQueue: GodsEyeViewCommandEnvelope[] = [];
@@ -394,15 +363,13 @@ export class GodsEyeViewCapability
       ? new BundledGodsEyeViewServer({
           baseUrl: this.baseUrl,
           googleMapsApiKey: cleanOptional(options.googleMapsApiKey ?? options.env.get("GOOGLE_MAPS_API_KEY")),
-          cesiumIonToken: cleanOptional(options.cesiumIonToken ?? options.env.get("CESIUM_ION_TOKEN")),
           mapboxAccessToken: this.mapboxAccessToken,
           mapboxStyle: cleanOptional(options.mapboxStyle ?? options.env.get("MAPBOX_STYLE")) ?? DEFAULT_MAPBOX_STYLE,
           openAiApiKey: cleanOptional(options.openAiApiKey ?? options.env.get("OPENAI_API_KEY")),
         })
       : null;
-    this.remote = new SshCapability(options);
-    this.protocolReady = rememberProtocol(options.memory, this.protocolTrigger)
-      .then(() => Boolean(this.protocolTrigger))
+    this.remote = options.remote ?? new SshRemoteClient(options);
+    this.protocolReady = rememberProtocol(options.memory, options.ownerId, this.protocolTrigger)
       .catch(() => false);
   }
 
@@ -429,7 +396,7 @@ export class GodsEyeViewCapability
         os: device.os,
       })),
       lastView: this.lastView,
-      serverReady: this.serverReady || this.bundledServer === null,
+      serverReady: this.bundledServer?.ready ?? true,
       serverError: this.serverError,
       mapboxReady: Boolean(this.mapboxAccessToken),
       actions: {
@@ -445,7 +412,7 @@ export class GodsEyeViewCapability
         sync: async (afterSequence) => ({
           commands: this.commandQueue.filter((item) => item.sequence > afterSequence),
           lastView: this.lastView,
-          serverReady: this.serverReady || this.bundledServer === null,
+          serverReady: this.bundledServer?.ready ?? true,
           serverError: this.serverError,
         }),
       },
@@ -458,6 +425,11 @@ export class GodsEyeViewCapability
   ): Promise<CapabilityResult<GodsEyeViewOutput>> {
     const query = input.query?.trim() ?? "";
     await this.ensureBundledApp();
+
+    if (this.bundledServer && !this.bundledServer.ready) {
+      return failure("BUNDLED_SERVER_UNAVAILABLE", this.serverError ?? "The local globe is unavailable.", true);
+    }
+
     const requestedLocation = cleanOptional(input.location) ?? inferLocation(query);
     const layer = input.layer ?? inferLayer(query);
     const mapStack = input.mapStack ?? inferMapStack(query);
@@ -541,13 +513,13 @@ export class GodsEyeViewCapability
   }
 
   private async ensureBundledApp(): Promise<void> {
-    if (!this.bundledServer || this.serverReady) return;
+    if (!this.bundledServer || this.bundledServer.ready) return;
+
     try {
       await this.bundledServer.ensureStarted();
-      this.serverReady = true;
       this.serverError = null;
-    } catch (error) {
-      this.serverError = error instanceof Error ? error.message : String(error);
+    } catch {
+      this.serverError = "Cannot start the bundled globe. Check the HTTP loopback address and local port.";
     }
   }
 
@@ -803,9 +775,15 @@ export function inferLocation(text: string): string | undefined {
 
 async function rememberProtocol(
   memory: ProtocolMemory | undefined,
+  userId: string | undefined,
   trigger: string,
-): Promise<void> {
-  if (!memory || !trigger) return;
+): Promise<boolean> {
+  if (!memory || !trigger || !userId || userId.trim() !== userId) return false;
+
+  if (/[\p{Cc}\p{Cf}\p{Cs}]/u.test(userId) || /^(?:guest|anon|anonymous|unknown)$|^plaios-session:/i.test(userId)) {
+    return false;
+  }
+
   const expansion =
     "Use God's Eye View to handle the current geospatial request and open the resulting webview on the Mac";
   const metadata = {
@@ -816,25 +794,20 @@ async function rememberProtocol(
     device: "mac",
     capabilityId: manifest.id,
   };
-  if (typeof memory.upsertNode === "function") {
-    await memory.upsertNode({
-      id: "",
-      type: "protocol",
-      label: trigger,
-      data: { ...metadata },
-      kind: "procedural",
-      metadata,
-    });
-  }
-  if (typeof memory.remember === "function") {
-    await memory.remember({
-      id: `protocol:${slug(trigger)}`,
-      kind: "procedural",
-      content: `When the user says "${trigger}", ${expansion}.`,
-      createdAt: new Date(),
-      metadata,
-    });
-  }
+
+  await memory.remember({
+    id: `protocol:${encodeURIComponent(userId)}:${slug(trigger)}`,
+    userId,
+    kind: "procedural",
+    content: `When the user says "${trigger}", ${expansion}.`,
+    createdAt: new Date(),
+    metadata: {
+      ...metadata,
+      entities: [{ type: "protocol", name: trigger, data: metadata }],
+    },
+  });
+
+  return true;
 }
 
 function summarizeOpen({
@@ -905,7 +878,7 @@ function normalizeBoolean(value: boolean | string | undefined, fallback: boolean
 
 function isLoopbackUrl(value: string): boolean {
   const hostname = new URL(value).hostname;
-  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }
 
 function cleanOptional(value: string | null | undefined): string | undefined {
@@ -914,11 +887,11 @@ function cleanOptional(value: string | null | undefined): string | undefined {
 }
 
 function slug(value: string): string {
-  return foldAccents(value).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "gods-eye-view";
+  return foldAccents(value).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "unnamed";
 }
 
 async function openOnLocalMac(url: string): Promise<void> {
-  await promisify(execFile)("/usr/bin/open", [url], { timeout: 10_000 });
+  await promisify(execFile)("/usr/bin/open", [url], { env: {}, timeout: 10_000 });
 }
 
 function failure(

@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: openrouter-api
 name: OpenAI-compatible API
-version: 0.1.2
+version: 0.2.0
 description: OpenAI and OpenRouter-compatible HTTP API with correlated output, SSE, Responses API, and OpenClaw WebSocket protocol v4
 interfaces:
   - id: openrouter-api.input
@@ -32,12 +32,12 @@ interfaces:
         env: OPENROUTER_API_KEY
         type: secret
         required: false
-        description: Optional bearer token and OpenClaw gateway credential
+        description: Bearer token and OpenClaw gateway credential. Without a key all requests are guests.
       - key: userId
-        env: AGENT_OS_USER_ID
+        env: OPENROUTER_API_USER_ID
         type: string
         required: false
-        description: Stable fallback user id
+        description: Single identity bound to the verified API key. Leave empty for isolated guest access.
       - key: models
         env: OPENROUTER_API_MODELS
         type: string

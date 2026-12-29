@@ -1,0 +1,15 @@
+schemaVersion: 1
+id: events-local
+name: Local events
+version: 0.1.0
+description: In-memory application events and a private activity log for a PLAIOS runtime
+interfaces:
+  - id: events-local.events
+    kind: events
+    name: LocalEventBus
+    className: LocalEventBus
+    description: Deliver application events within this runtime and inspect recent delivery counts
+    surfaces: [local]
+    required: []
+    startup: { when: always }
+    web: { entry: ./web/events, export: default, styles: ./web/styles.css }

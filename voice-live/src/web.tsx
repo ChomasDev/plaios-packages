@@ -15,41 +15,50 @@ import {
   MicrofrontendFrame,
   type MicrofrontendProps,
 } from "@plaios/microfrontend";
-
-interface VoiceData {
-  configured?: boolean;
-  model?: string;
-  voice?: string;
-  createSession?: () => Promise<{ clientSecret: string }>;
-  callTool?: (name: string, args: unknown) => Promise<unknown>;
-  remember?: (role: "user" | "assistant", text: string) => Promise<void>;
-  newChat?: () => Promise<void>;
-}
+import { MORBIDA } from "@plaios/voice-profile/profile";
+import { exchangeOffer } from "./connection.js";
+import { LiveEvents } from "./live-events.js";
+import { isProfile, profiles, type VoiceBridge } from "./session.js";
+import { record, VoiceEvents, type VoiceLine, type VoiceOutput } from "./voice-events.js";
 
 type Status = "idle" | "connecting" | "live";
-interface Line { role: "user" | "assistant" | "tool"; text: string }
 
-// Devices belong to the browser you talk from, so the choice is kept there, not in the server config.
+interface ActiveCall {
+  abort: AbortController;
+  frame: number;
+  pc?: RTCPeerConnection;
+  mic?: MediaStream;
+  audio?: AudioContext;
+  events?: VoiceEvents | LiveEvents;
+  receiver?: HTMLAudioElement;
+  timeout?: ReturnType<typeof setTimeout>;
+  end?(): Promise<null>;
+}
+
+const START_TIMEOUT_MS = 35_000;
+
+// Keep device selection local to the browser that owns the microphone.
 const INPUT_KEY = "plaios.voice-live.input";
 const OUTPUT_KEY = "plaios.voice-live.output";
 const canPickOutput = typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
 
-// shortcut: tool output is cut at 20k chars, add summarization if a capability returns more
-const MAX_TOOL_OUTPUT = 20_000;
-
-export default function VoiceLiveMicrofrontend({ component, data, onSaveConfig }: MicrofrontendProps<VoiceData>) {
-  const dataRef = useRef(data);
-  dataRef.current = data;
+export default function VoiceLiveMicrofrontend({
+  component,
+  data,
+  onSaveConfig,
+}: MicrofrontendProps<VoiceBridge>) {
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState<string>();
-  const [lines, setLines] = useState<Line[]>([]);
+  const [lines, setLines] = useState<VoiceLine[]>([]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const callRef = useRef<{ pc: RTCPeerConnection; mic: MediaStream; audio: AudioContext; frame: number }>(null);
+  const callRef = useRef<ActiveCall>(null);
   const levelsRef = useRef({ user: 0, assistant: 0 });
   const playerRef = useRef<HTMLAudioElement>(null);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [inputId, setInputId] = useStoredChoice(INPUT_KEY);
   const [outputId, setOutputId] = useStoredChoice(OUTPUT_KEY);
+  const [choice, setChoice] = useStoredChoice(`plaios.voice-live.profile.${component.instanceId}`);
+  const profile = !data?.device && isProfile(choice) ? choice : undefined;
 
   const refreshDevices = () => void navigator.mediaDevices?.enumerateDevices().then(setDevices).catch(() => undefined);
   useEffect(() => {
@@ -73,151 +82,266 @@ export default function VoiceLiveMicrofrontend({ component, data, onSaveConfig }
     if (canPickOutput && playerRef.current) void playerRef.current.setSinkId(outputId).catch((caught: unknown) => setError(`Speaker: ${String(caught)}`));
   }, [outputId]);
 
-  const push = (line: Line) => {
-    setLines((previous) => [...previous.slice(-49), line]);
-    if (line.role !== "tool") void dataRef.current?.remember?.(line.role, line.text).catch(() => undefined);
-  };
-
   const stop = () => {
     const call = callRef.current;
     if (!call) return;
-    cancelAnimationFrame(call.frame);
-    call.pc.close();
-    call.mic.getTracks().forEach((track) => track.stop());
-    void call.audio.close();
+
     callRef.current = null;
+    clearTimeout(call.timeout);
+    const closing = call.events?.close();
+    call.abort.abort();
+    cancelAnimationFrame(call.frame);
+    call.pc?.close();
+    call.mic?.getTracks().forEach((track) => track.stop());
+    void call.audio?.close();
+
+    if (call.receiver) call.receiver.srcObject = null;
+
+    if (playerRef.current) playerRef.current.srcObject = null;
+
     playerRef.current = null;
     levelsRef.current = { user: 0, assistant: 0 };
     setStatus("idle");
+
+    void Promise.resolve(closing).finally(() => call.end?.()).catch(() => {
+      if (!callRef.current) setError("Could not confirm session closure with PLAIOS.");
+    });
   };
 
-  const newChat = async () => {
+  const newChat = () => {
     stop();
     setLines([]);
     setError(undefined);
-    await dataRef.current?.newChat?.().catch((caught: unknown) => setError(caught instanceof Error ? caught.message : String(caught)));
   };
 
   const start = async () => {
-    const bridge = dataRef.current;
-    if (!bridge?.createSession || !bridge.callTool) return;
+    if (!data?.configured || callRef.current) return;
+
+    const call: ActiveCall = { abort: new AbortController(), frame: 0 };
+    callRef.current = call;
     setStatus("connecting");
     setError(undefined);
+
+    const fail = (message: string) => {
+      if (callRef.current !== call) return;
+
+      setError(message);
+      stop();
+    };
+
     try {
-      if (!navigator.mediaDevices) throw new Error("Microphone access needs HTTPS or http://localhost (open the UI through an SSH tunnel or put TLS in front of it)");
-      const session = await bridge.createSession();
+      if (!navigator.mediaDevices) {
+        throw new Error("Microphone access needs HTTPS or http://localhost.");
+      }
+
+      const live = data.model.startsWith("gpt-live");
+      const processed = data.profile === MORBIDA;
       const audio = new AudioContext();
+      call.audio = audio;
+
+      if (processed && (!audio.audioWorklet || typeof AudioWorkletNode === "undefined")) {
+        throw new Error("Morbida requires AudioWorklet support. Clear the voice profile to use original audio.");
+      }
+
+      await audio.resume();
+      if (callRef.current !== call) return;
+
+      const mic = await navigator.mediaDevices.getUserMedia({ audio: inputId ? { deviceId: inputId } : true });
+
+      if (callRef.current !== call) {
+        mic.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      call.mic = mic;
+      refreshDevices();
+      const [track] = mic.getAudioTracks();
+      if (!track) throw new Error("The selected microphone did not supply an audio track.");
+
       const pc = new RTCPeerConnection();
+      call.pc = pc;
+      pc.addTrack(track, mic);
+      meter(audio, mic, (level) => { levelsRef.current.user = level; });
+
       const player = new Audio();
       player.autoplay = true;
       playerRef.current = player;
-      if (canPickOutput && outputId) await player.setSinkId(outputId).catch(() => setOutputId(""));
+
+      if (canPickOutput && outputId) {
+        await player.setSinkId(outputId).catch(() => setOutputId(""));
+      }
+
+      if (processed) {
+        await audio.audioWorklet.addModule(new URL("./worklet.js", import.meta.url));
+      }
+
+      if (callRef.current !== call) return;
+
       pc.ontrack = (event) => {
-        const [stream] = event.streams;
-        if (!stream) return;
-        player.srcObject = stream;
-        meter(audio, stream, (level) => { levelsRef.current.assistant = level; });
+        if (event.track.kind !== "audio" || callRef.current !== call) return;
+
+        try {
+          const stream = event.streams[0] ?? new MediaStream([event.track]);
+          const playback = processed ? processVoice(audio, stream, call, fail) : stream;
+          player.srcObject = playback;
+          void player.play().catch(() => fail("Unable to play the voice on this speaker."));
+          meter(audio, playback, (level) => { levelsRef.current.assistant = level; });
+        } catch {
+          fail("Unable to start voice playback.");
+        }
       };
-      // `ideal`, not `exact`: an unplugged device falls back to the default microphone.
-      const mic = await navigator.mediaDevices.getUserMedia({ audio: inputId ? { deviceId: inputId } : true });
-      refreshDevices(); // device names are only visible after microphone permission
-      pc.addTrack(mic.getTracks()[0]!, mic);
-      meter(audio, mic, (level) => { levelsRef.current.user = level; });
 
       const channel = pc.createDataChannel("oai-events");
-      channel.onmessage = (message) => void handleEvent(JSON.parse(message.data as string) as Record<string, any>, channel);
+      const ui: VoiceOutput = {
+        push: (line) => setLines((previous) => [...previous.slice(-49), line]),
+        send: (event) => {
+          if (channel.readyState === "open") channel.send(JSON.stringify(event));
+        },
+        error: (message) => {
+          if (callRef.current === call) setError(message);
+        },
+      };
+
+      channel.onmessage = async (message) => {
+        if (callRef.current !== call) return;
+
+        try {
+          const event: unknown = JSON.parse(message.data);
+          if (!record(event)) return;
+
+          if (live && event.type === "error") return fail("GPT-Live reported an error.");
+
+          if (live && event.type === "session.closed") return stop();
+
+          if (live && event.type === "session.started") {
+            clearTimeout(call.timeout);
+            setStatus("live");
+          }
+
+          await call.events?.handle(event);
+        } catch {
+          ui.error("Could not process this voice event.");
+        }
+      };
+      channel.onclose = () => fail("Voice connection closed.");
       pc.onconnectionstatechange = () => {
-        if (["failed", "disconnected", "closed"].includes(pc.connectionState) && callRef.current?.pc === pc) {
-          setError(`Connection ${pc.connectionState}`);
-          stop();
+        if (["failed", "disconnected", "closed"].includes(pc.connectionState)) {
+          fail(`Connection ${pc.connectionState}`);
         }
       };
 
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      const answer = await fetch("https://api.openai.com/v1/realtime/calls", {
-        method: "POST",
-        body: offer.sdp,
-        headers: { Authorization: `Bearer ${session.clientSecret}`, "Content-Type": "application/sdp" },
+      call.timeout = setTimeout(() => fail("The voice session did not start in time."), START_TIMEOUT_MS);
+
+      await exchangeOffer(pc, data, profile, call.abort.signal, (key) => {
+        call.end = () => data.endSession(key);
+        call.events = live ? new LiveEvents(data, key, ui) : new VoiceEvents(data, key, ui);
       });
-      if (!answer.ok) throw new Error(`Realtime call failed (${answer.status}): ${await answer.text()}`);
-      await pc.setRemoteDescription({ type: "answer", sdp: await answer.text() });
 
-      callRef.current = { pc, mic, audio, frame: 0 };
-      drawLoop(canvasRef.current!, levelsRef, callRef);
-      setStatus("live");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
-      stop();
-    }
-  };
+      if (callRef.current !== call) return;
 
-  const handleEvent = async (event: Record<string, any>, channel: RTCDataChannel) => {
-    switch (event.type) {
-      case "conversation.item.input_audio_transcription.completed":
-        return push({ role: "user", text: String(event.transcript ?? "").trim() });
-      case "response.output_audio_transcript.done":
-        return push({ role: "assistant", text: String(event.transcript ?? "").trim() });
-      case "response.function_call_arguments.done": {
-        const name = String(event.name);
-        push({ role: "tool", text: `${name}(${event.arguments})` });
-        let output: unknown;
-        try {
-          output = await dataRef.current?.callTool?.(name, JSON.parse(event.arguments || "{}"));
-        } catch (caught) {
-          output = { success: false, error: { message: caught instanceof Error ? caught.message : String(caught) } };
-        }
-        channel.send(JSON.stringify({
-          type: "conversation.item.create",
-          item: { type: "function_call_output", call_id: event.call_id, output: JSON.stringify(output).slice(0, MAX_TOOL_OUTPUT) },
-        }));
-        channel.send(JSON.stringify({ type: "response.create" }));
-        return;
+      if (canvasRef.current) drawLoop(canvasRef.current, levelsRef, callRef);
+
+      if (!live) {
+        clearTimeout(call.timeout);
+        setStatus("live");
       }
-      case "error":
-        setError(String(event.error?.message ?? "Realtime error"));
-        return;
+    } catch (caught) {
+      fail(caught instanceof Error ? caught.message : "Could not connect the voice session.");
     }
   };
 
   useEffect(() => stop, []);
 
   return (
-    <MicrofrontendFrame component={component} title="Live Voice" description="Talk to PLAIOS in real time. The voice model calls every registered capability as a tool.">
+    <MicrofrontendFrame component={component} title="Live Voice" description="Talk to PLAIOS using an AI-generated voice and review the tools used during the call.">
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(22rem,0.6fr)]">
         <div className="space-y-4">
           <Card>
             <CardHeader>
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div><CardTitle>Voice session</CardTitle><CardDescription>{data?.model} · voice {data?.voice ?? "marin"}</CardDescription></div>
+                <div>
+                  <CardTitle>Voice session</CardTitle>
+                  <CardDescription>
+                    {data?.model} · voice {data?.voice ?? "marin"}{data?.profile === MORBIDA && " · Voce 3 · Morbida"}
+                  </CardDescription>
+                </div>
                 <Badge variant={status === "live" ? "default" : "secondary"}>{status}</Badge>
               </div>
             </CardHeader>
             <CardContent className="flex flex-col items-center gap-6 py-6">
               <canvas ref={canvasRef} width={320} height={320} className="h-64 w-64" aria-label="Voice activity" />
-              {status === "live"
-                ? <Button variant="outline" onClick={stop}>End conversation</Button>
-                : <Button onClick={() => void start()} disabled={status === "connecting" || data?.configured === false}>{status === "connecting" ? "Connecting…" : "Start talking"}</Button>}
+              {status === "idle"
+                ? <Button onClick={() => void start()} disabled={!data?.configured}>Start talking</Button>
+                : <Button variant="outline" onClick={stop}>
+                    {status === "connecting" ? "Cancel" : "End conversation"}
+                  </Button>}
               <div className="grid w-full max-w-md gap-3 sm:grid-cols-2">
-                <DevicePicker label="Microphone" kind="audioinput" devices={devices} value={inputId} onChange={setInputId} disabled={status !== "idle"} />
-                {canPickOutput ? <DevicePicker label="Speaker" kind="audiooutput" devices={devices} value={outputId} onChange={setOutputId} /> : null}
+                <DevicePicker
+                  label="Microphone"
+                  kind="audioinput"
+                  devices={devices}
+                  value={inputId}
+                  onChange={setInputId}
+                  disabled={status !== "idle"}
+                />
+                {canPickOutput && (
+                  <DevicePicker
+                    label="Speaker"
+                    kind="audiooutput"
+                    devices={devices}
+                    value={outputId}
+                    onChange={setOutputId}
+                  />
+                )}
+                <div className="col-span-full grid gap-1.5">
+                  {data?.device ? (
+                    <p className="text-sm">Audio profile set by host · {data.device}</p>
+                  ) : (
+                    <>
+                      <Label htmlFor="voice-live-profile" className="text-xs text-muted-foreground">
+                        Audio profile for displays
+                      </Label>
+                      <select
+                        id="voice-live-profile"
+                        className="h-9 min-w-0 rounded-md border bg-background px-2 text-sm"
+                        disabled={status !== "idle"}
+                        value={profile ?? ""}
+                        onChange={(event) => setChoice(event.target.value)}
+                      >
+                        <option value="">No device preference</option>
+                        {Object.entries(profiles).map(([id, name]) => (
+                          <option key={id} value={id}>{name}</option>
+                        ))}
+                      </select>
+                      <p className="text-xs text-muted-foreground">
+                        Saved in this browser. Choose Bluetooth audio in your phone settings.
+                      </p>
+                    </>
+                  )}
+                  {data?.room && <p className="text-xs text-muted-foreground">Room · {data.room}</p>}
+                </div>
               </div>
+              {data?.personal === false && (
+                <p className="text-xs text-muted-foreground">
+                  Tools and personal memories are unavailable until the host identifies the owner.
+                </p>
+              )}
               {typeof navigator !== "undefined" && !navigator.mediaDevices
                 ? <p className="text-xs text-muted-foreground">Choosing devices needs HTTPS or http://localhost.</p>
                 : hidden && status === "idle" && <Button variant="outline" size="sm" onClick={() => void unlockDevices()}>Allow microphone to list devices</Button>}
-              {status === "live" && <p className="text-xs text-muted-foreground">End the conversation to switch microphone; the speaker switches right away.</p>}
-              {data?.configured === false && <p className="text-xs text-muted-foreground">Set OPENAI_API_KEY to enable the voice session.</p>}
-              {error && <p className="text-xs text-destructive">{error}</p>}
+              {status === "live" && <p className="text-xs text-muted-foreground">End the conversation to switch microphone or audio profile.</p>}
+              {data?.configured === false && <p className="text-xs text-muted-foreground">Set PLAIOS_VOICE_API_KEY or OPENAI_API_KEY to enable the voice session.</p>}
+              {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
             </CardContent>
           </Card>
           <Card>
             <CardHeader>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div><CardTitle>Transcript</CardTitle><CardDescription>What was said and which tools ran.</CardDescription></div>
-                <Button variant="outline" size="sm" onClick={() => void newChat()} disabled={status === "connecting" || (lines.length === 0 && status === "idle")}>New chat</Button>
+                <Button variant="outline" size="sm" onClick={newChat} disabled={status === "connecting" || (lines.length === 0 && status === "idle")}>New chat</Button>
               </div>
             </CardHeader>
-            <CardContent className="space-y-2">
+            <CardContent aria-live="polite" className="space-y-2 break-words">
               {lines.length === 0 && <p className="text-xs text-muted-foreground">Nothing yet.</p>}
               {lines.map((line, index) => (
                 <p key={index} className={`text-sm ${line.role === "tool" ? "font-mono text-xs text-muted-foreground" : line.role === "user" ? "" : "text-primary"}`}>
@@ -234,6 +358,27 @@ export default function VoiceLiveMicrofrontend({ component, data, onSaveConfig }
       </div>
     </MicrofrontendFrame>
   );
+}
+
+function processVoice(
+  audio: AudioContext,
+  stream: MediaStream,
+  call: ActiveCall,
+  fail: (message: string) => void,
+): MediaStream {
+  // Chromium needs a playing receiver to feed the remote track to Web Audio.
+  const receiver = new Audio();
+  receiver.muted = true;
+  receiver.srcObject = stream;
+  call.receiver = receiver;
+  void receiver.play().catch(() => fail("Unable to start the incoming voice track."));
+
+  const effect = new AudioWorkletNode(audio, "plaios-voice", { outputChannelCount: [1] });
+  effect.onprocessorerror = () => fail("Voice processing failed.");
+  const speaker = audio.createMediaStreamDestination();
+  audio.createMediaStreamSource(stream).connect(effect).connect(speaker);
+
+  return speaker.stream;
 }
 
 function DevicePicker({ label, kind, devices, value, onChange, disabled }: {
@@ -259,10 +404,22 @@ function DevicePicker({ label, kind, devices, value, onChange, disabled }: {
 }
 
 function useStoredChoice(key: string): [string, (value: string) => void] {
-  const [value, setValue] = useState(() => (typeof localStorage === "undefined" ? "" : localStorage.getItem(key) ?? ""));
+  const [value, setValue] = useState(() => {
+    try {
+      return localStorage.getItem(key) ?? "";
+    } catch {
+      return "";
+    }
+  });
+
   return [value, (next) => {
-    localStorage.setItem(key, next);
     setValue(next);
+
+    try {
+      localStorage.setItem(key, next);
+    } catch {
+      // Private browsing may disable storage. Keep the choice for this page.
+    }
   }];
 }
 

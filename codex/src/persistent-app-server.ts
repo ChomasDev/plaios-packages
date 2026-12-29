@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createRequire } from "node:module";
-import type { ApprovalMode, CodexOptions, Input as CodexInput, ModelReasoningEffort, SandboxMode, WebSearchMode } from "@openai/codex-sdk";
+import type { ApprovalMode, CodexOptions, Input as CodexInput, ModelReasoningEffort, SandboxMode, Usage, WebSearchMode } from "@openai/codex-sdk";
 
 export interface PersistentThreadOptions {
   model: string;
@@ -20,11 +20,28 @@ interface PersistentRunOptions {
   signal?: AbortSignal;
 }
 
+type TokenCounts = Pick<Usage, "input_tokens" | "output_tokens">;
+
+export class CodexTurnFailure extends Error {
+  constructor(message: string, readonly model: string, readonly usage?: TokenCounts) {
+    super(message);
+  }
+}
+
+interface PersistentThreadState {
+  id: string;
+  model: string;
+  total?: TokenCounts;
+}
+
 interface PersistentRunResult {
   finalResponse: string;
+  model: string;
+  usage?: TokenCounts;
 }
 
 interface AppServerOptions {
+  env: Record<string, string>;
   apiKey?: string;
   baseUrl?: string;
   codexPathOverride?: string;
@@ -62,13 +79,19 @@ export class PersistentCodexAppServer {
     return new PersistentCodexThread(this, options);
   }
 
-  async runTurn(threadOptions: PersistentThreadOptions, existingThreadId: string | null, input: CodexInput, options: PersistentRunOptions): Promise<{ threadId: string; result: PersistentRunResult }> {
+  async runTurn(
+    threadOptions: PersistentThreadOptions,
+    existingThread: PersistentThreadState | undefined,
+    input: CodexInput,
+    options: PersistentRunOptions,
+  ): Promise<{ thread: PersistentThreadState; result: PersistentRunResult }> {
     await this.ensureStarted();
-    const threadId = existingThreadId ?? await this.createThread(threadOptions);
-    const completion = this.waitForTurn(threadId, options.signal, options.onDelta, options.onReasoning);
+    const thread = existingThread ?? await this.createThread(threadOptions);
+    const completion = this.waitForTurn(thread, options);
+
     try {
       const response = asRecord(await this.request("turn/start", {
-        threadId,
+        threadId: thread.id,
         input: toUserInput(input),
         cwd: threadOptions.workingDirectory,
         approvalPolicy: threadOptions.approvalPolicy,
@@ -79,7 +102,8 @@ export class PersistentCodexAppServer {
       const turn = asRecord(response.turn);
       const turnId = requireString(turn.id, "Codex app-server turn id");
       completion.setTurnId(turnId);
-      return { threadId, result: { finalResponse: await completion.result } };
+
+      return { thread, result: await completion.result };
     } catch (error) {
       completion.cancel();
       throw error;
@@ -100,7 +124,7 @@ export class PersistentCodexAppServer {
     if (child.exitCode === null && child.signalCode === null) child.kill();
   }
 
-  private async createThread(options: PersistentThreadOptions): Promise<string> {
+  private async createThread(options: PersistentThreadOptions): Promise<PersistentThreadState> {
     const config: Record<string, unknown> = {
       web_search: options.webSearchMode,
       sandbox_workspace_write: { network_access: options.networkAccessEnabled },
@@ -115,27 +139,44 @@ export class PersistentCodexAppServer {
       config,
       ephemeral: true,
     }));
-    return requireString(asRecord(response.thread).id, "Codex app-server thread id");
+
+    return {
+      id: requireString(asRecord(response.thread).id, "Codex app-server thread id"),
+      model: typeof response.model === "string" ? response.model : options.model,
+      total: { input_tokens: 0, output_tokens: 0 },
+    };
   }
 
-  private waitForTurn(threadId: string, signal?: AbortSignal, onDelta?: (delta: string) => void, onReasoning?: (delta: string) => void): { result: Promise<string>; setTurnId(value: string): void; cancel(): void } {
+  private waitForTurn(
+    thread: PersistentThreadState,
+    { signal, onDelta, onReasoning }: PersistentRunOptions,
+  ) {
+    const threadId = thread.id;
+    const early: JsonRpcMessage[] = [];
     let turnId: string | undefined;
     let finalResponse = "";
+    let usage: TokenCounts | undefined;
+    let total: TokenCounts | undefined;
     let settled = false;
-    let resolveResult!: (value: string) => void;
+    let resolveResult!: (value: PersistentRunResult) => void;
     let rejectResult!: (error: Error) => void;
-    const result = new Promise<string>((resolve, reject) => { resolveResult = resolve; rejectResult = reject; });
+    const result = new Promise<PersistentRunResult>((resolve, reject) => { resolveResult = resolve; rejectResult = reject; });
     void result.catch(() => undefined);
     const cleanup = () => {
       this.listeners.delete(onMessage);
       signal?.removeEventListener("abort", onAbort);
     };
-    const settle = (value: string | Error) => {
+    const settle = (value: PersistentRunResult | Error) => {
       if (settled) return;
       settled = true;
       cleanup();
       if (value instanceof Error) rejectResult(value);
       else resolveResult(value);
+    };
+    const failTurn = (value: unknown) => {
+      const error = asOptionalRecord(value);
+      const message = typeof error?.message === "string" ? error.message : "Codex turn failed";
+      settle(new CodexTurnFailure(message, thread.model, usage));
     };
     const onMessage = (message: JsonRpcMessage) => {
       const params = asOptionalRecord(message.params);
@@ -143,8 +184,34 @@ export class PersistentCodexAppServer {
         settle(new Error(typeof params?.message === "string" ? params.message : "Codex app-server stopped"));
         return;
       }
+
       if (!params || params.threadId !== threadId) return;
-      if (turnId && typeof params.turnId === "string" && params.turnId !== turnId) return;
+
+      // A single stdout read can contain the turn/start response and several notifications.
+      if (!turnId) {
+        early.push(message);
+        return;
+      }
+
+      if (typeof params.turnId === "string" && params.turnId !== turnId) return;
+
+      if (message.method === "thread/tokenUsage/updated") {
+        // Repeated snapshots include earlier steps on this thread. Keep only the latest delta.
+        const snapshot = asOptionalRecord(params.tokenUsage);
+        total = tokenCounts(snapshot?.total);
+        usage = tokenCounts(snapshot?.last);
+
+        if (total && thread.total && total.input_tokens >= thread.total.input_tokens &&
+            total.output_tokens >= thread.total.output_tokens) {
+          usage = {
+            input_tokens: total.input_tokens - thread.total.input_tokens,
+            output_tokens: total.output_tokens - thread.total.output_tokens,
+          };
+        }
+
+        return;
+      }
+
       if (message.method === "item/agentMessage/delta") {
         if (typeof params.delta === "string") onDelta?.(params.delta);
         return;
@@ -164,9 +231,10 @@ export class PersistentCodexAppServer {
       }
       if (message.method === "turn/completed") {
         const turn = asOptionalRecord(params.turn);
+        if (typeof turn?.id === "string" && turn.id !== turnId) return;
+
         if (turn?.status === "failed") {
-          const error = asOptionalRecord(turn.error);
-          settle(new Error(typeof error?.message === "string" ? error.message : "Codex turn failed"));
+          failTurn(turn.error);
           return;
         }
         const items = Array.isArray(turn?.items) ? turn.items : [];
@@ -174,12 +242,12 @@ export class PersistentCodexAppServer {
           const item = asOptionalRecord(value);
           if (item?.type === "agentMessage" && typeof item.text === "string") finalResponse = item.text;
         }
-        settle(finalResponse);
+        thread.total = total;
+        settle({ finalResponse, model: thread.model, usage });
         return;
       }
       if (message.method === "error" && params.willRetry !== true) {
-        const error = asOptionalRecord(params.error);
-        settle(new Error(typeof error?.message === "string" ? error.message : "Codex turn failed"));
+        failTurn(params.error);
       }
     };
     const onAbort = () => {
@@ -191,7 +259,18 @@ export class PersistentCodexAppServer {
     if (signal?.aborted) onAbort();
     return {
       result,
-      setTurnId(value) { turnId = value; if (signal?.aborted) onAbort(); },
+      setTurnId(value: string) {
+        turnId = value;
+        if (signal?.aborted) onAbort();
+
+        for (const message of early) {
+          if (settled) break;
+
+          onMessage(message);
+        }
+
+        early.length = 0;
+      },
       cancel() { settle(new Error("Codex turn cancelled")); void result.catch(() => undefined); },
     };
   }
@@ -207,7 +286,7 @@ export class PersistentCodexAppServer {
   private async start(): Promise<void> {
     const command = resolveCommand(this.options.codexPathOverride);
     const args = [...command.args, "app-server", "--stdio", ...configArguments(this.options.config, this.options.baseUrl)];
-    const env: NodeJS.ProcessEnv = { ...process.env, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "agent_os" };
+    const env: NodeJS.ProcessEnv = { ...this.options.env, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "agent_os" };
     if (this.options.apiKey) env.CODEX_API_KEY = this.options.apiKey;
     const child = spawn(command.executable, args, { env, stdio: ["pipe", "pipe", "pipe"] });
     this.child = child;
@@ -293,36 +372,61 @@ export class PersistentCodexAppServer {
 }
 
 class PersistentCodexThread {
-  private id: string | null = null;
+  private thread?: PersistentThreadState;
 
   constructor(private readonly server: PersistentCodexAppServer, private readonly options: PersistentThreadOptions) {}
 
   async run(input: CodexInput, options: PersistentRunOptions = {}): Promise<PersistentRunResult> {
-    const response = await this.server.runTurn(this.options, this.id, input, options);
-    this.id = response.threadId;
+    const response = await this.server.runTurn(this.options, this.thread, input, options);
+    this.thread = response.thread;
     return response.result;
   }
 
   /** Same shape as the SDK's streamed turn: agent message updates with the text so far, then the complete text. */
-  async runStreamed(input: CodexInput, options: PersistentRunOptions = {}): Promise<{ events: AsyncGenerator<{ type: string; item?: { type: string; text?: string } }> }> {
+  async runStreamed(input: CodexInput, options: PersistentRunOptions = {}) {
+    let completed: PersistentRunResult | undefined;
     const queue: string[] = [];
     let text = "";
     let done = false;
     let failure: unknown;
     let wake = () => {};
     void this.run(input, { ...options, onDelta: (delta) => { text += delta; queue.push(text); wake(); } })
-      .then((result) => { queue.push(result.finalResponse); })
+      .then((result) => {
+        completed = result;
+        queue.push(result.finalResponse);
+      })
       .catch((error: unknown) => { failure = error; })
       .finally(() => { done = true; wake(); });
     const events = (async function* () {
       for (;;) {
         while (queue.length) yield { type: "item.updated", item: { type: "agent_message", text: queue.shift()! } };
-        if (done) { if (failure) throw failure; return; }
+        if (done) {
+          if (failure) throw failure;
+
+          if (completed) {
+            yield { type: "turn.completed", model: completed.model, usage: completed.usage };
+          }
+
+          return;
+        }
+
         await new Promise<void>((resolve) => { wake = resolve; });
       }
     })();
     return { events };
   }
+}
+
+function tokenCounts(value: unknown): TokenCounts | undefined {
+  const counts = asOptionalRecord(value);
+  const input = counts?.inputTokens;
+  const output = counts?.outputTokens;
+
+  if (typeof input !== "number" || !Number.isSafeInteger(input) || input < 0) return;
+
+  if (typeof output !== "number" || !Number.isSafeInteger(output) || output < 0) return;
+
+  return { input_tokens: input, output_tokens: output };
 }
 
 function toUserInput(input: CodexInput): unknown[] {

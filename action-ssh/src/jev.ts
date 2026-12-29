@@ -8,6 +8,7 @@ import {
   noulOf,
   parseProtocolRemember,
   protocolConfirmation,
+  protocolUserId,
   saveProtocol,
   type ProtocolMemory,
 } from "@plaios/systems";
@@ -21,33 +22,27 @@ import type {
   SystemAnswers,
   SystemQuestions,
 } from "@plaios/core/domain";
-
 import {
-  SshCapability,
-  errorMessage,
-  failure,
-  type SshCapabilityOptions,
-  type SshControlOutput,
-} from "./capability.js";
-import type { RemoteAction } from "./commands.js";
-import { findDevice, publicDevices, type RemoteDevice } from "./devices.js";
+  findDevice,
+  publicDevices,
+  remoteFailure,
+  type RemoteAction,
+  type RemoteCommandOutput,
+  type RemoteDevice,
+  type SshClientOptions,
+} from "@plaios/remote-client";
+import { SshCapability } from "./capability.js";
 
 export interface SshJevInput {
   text: string;
   history?: Array<{ role: string; content: string }>;
 }
 
-export interface SshJevOutput {
-  deviceId: string | null;
+export interface SshJevOutput extends Omit<RemoteCommandOutput, "action"> {
   action: RemoteAction | "none";
-  devices: SshControlOutput["devices"];
-  stdout: string;
-  stderr: string;
-  summary: string;
-  localPath?: string;
 }
 
-export interface SshJevCapabilityOptions extends SshCapabilityOptions {
+export interface SshJevCapabilityOptions extends SshClientOptions {
   system1?: System1;
   system2?: System2;
   memory?: ProtocolMemory;
@@ -99,7 +94,7 @@ const manifest: CapabilityManifest = {
   version: "1.0.0",
   name: "control_remote_computer_jev",
   description:
-    "Takes a natural-language request and controls a paired Mac or Linux computer over SSH. Examples: open Safari on the Mac, open http://100.103.217.8:3100 on the Mac, lock the studio Mac, what's on that computer, set the volume to 20, run ls on thomas-mac.",
+    "Takes a natural-language request and controls a paired Mac or Linux computer over SSH. Examples: open Safari on the Mac, open http://192.0.2.40:3100 on the Mac, lock the studio Mac, what's on that computer, set the volume to 20, run ls on studio-mac.",
   inputSchema: {
     type: "object",
     properties: {
@@ -182,16 +177,22 @@ export class SshJevCapability implements Capability<SshJevInput, SshJevOutput> {
     context: CapabilityExecutionContext,
   ): Promise<CapabilityResult<SshJevOutput>> {
     const incoming = input.text?.trim() ?? "";
-    if (!incoming) return failure("VALIDATION_ERROR", "A remote-computer request is required");
+    if (!incoming) return remoteFailure("VALIDATION_ERROR", "A remote-computer request is required");
 
     const devices = this.control.listDevices();
+    const userId = protocolUserId(context);
     const remembered = parseProtocolRemember(incoming);
     if (remembered) {
-      await saveProtocol(this.memory, context.userId, remembered);
+      if (!userId) return remoteFailure("IDENTITY_REQUIRED", "Saving a protocol requires an identified user");
+
+      if (!await saveProtocol(this.memory, userId, remembered)) {
+        return remoteFailure("MEMORY_UNAVAILABLE", "Protocol memory is unavailable");
+      }
+
       return noop(devices, protocolConfirmation(remembered));
     }
 
-    const matched = await findMatchingProtocol(this.memory, context.userId, incoming);
+    const matched = await findMatchingProtocol(this.memory, userId, incoming);
     const text = matched?.expansion ?? incoming;
     if (matched && !isRemoteInstruction(text)) return noop(devices, "");
     if (devices.length === 0) {
@@ -205,7 +206,7 @@ export class SshJevCapability implements Capability<SshJevInput, SshJevOutput> {
       return this.control.execute(
         { deviceId: device.id, action: "open_url", command: directUrl, text: directUrl },
         context,
-      ) as Promise<CapabilityResult<SshJevOutput>>;
+      );
     }
 
     let answers: SystemAnswers;
@@ -240,7 +241,7 @@ export class SshJevCapability implements Capability<SshJevInput, SshJevOutput> {
         context.signal,
       );
     } catch (error) {
-      return failure("JEV_REQUEST_FAILED", errorMessage(error), true);
+      return remoteFailure("JEV_REQUEST_FAILED", error, true);
     }
 
     const action = selectedAction(answers.action?.choice);
@@ -273,7 +274,7 @@ export class SshJevCapability implements Capability<SshJevInput, SshJevOutput> {
         value: extractVolume(text),
       },
       context,
-    ) as Promise<CapabilityResult<SshJevOutput>>;
+    );
   }
 
   // System 1 is optional: without it, or when it fails, System 2 answers.

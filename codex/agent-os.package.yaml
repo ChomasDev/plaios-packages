@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: codex
 name: Codex
-version: 0.1.8
+version: 0.1.9
 description: Codex AI provider with a persistent app-server, structured tool calling, low-latency successful command completion, and safe runtime defaults
 interfaces:
   - id: codex.ai
@@ -14,6 +14,8 @@ interfaces:
     surfaces: [local, network]
     permissions: [ai.codex]
     required: []
+    optional: [env]
+    environmentKeys: [HOME, PATH, TMPDIR, USER, SHELL, LANG, USERPROFILE, SYSTEMROOT, TEMP, TMP, CODEX_HOME]
     config:
       - key: model
         env: CODEX_MODEL

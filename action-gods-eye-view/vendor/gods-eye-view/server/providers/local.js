@@ -22,7 +22,11 @@ import { googlePlacesContextProxy } from './places.js';
 import { keySetupEndpoint } from '../standalone/key-setup.js';
 
 /** Construct the local provider plugins in their established order. */
-function localProviderPlugins() {
+function localProviderPlugins({ embedded } = {}) {
+  // PLAIOS supplies credentials per instance. Missing keys remain missing.
+  const resolveGoogleKey = embedded && (() => embedded.googleMapsApiKey);
+  const realtime = embedded && { resolveApiKey: () => embedded.openAiApiKey };
+
   return [
     openSkyProxy(),
     celestrakProxy(),
@@ -36,16 +40,16 @@ function localProviderPlugins() {
     regionalBriefProxy(),
     geocodeProxy(),
     weatherEffectsProxy(),
-    cctvProxy({ sourceRoot: defaultSourceRoot }),
+    cctvProxy({ sourceRoot: defaultSourceRoot, resolveApiKey: resolveGoogleKey }),
     radioBrowserProxy(),
     gbfsProxy(),
     transitProxy(),
     adsbLolProxy(),
     aisLiveProxy(),
     trackBackfillProxies(),
-    openAiRealtimeProxy(),
-    googlePlacesContextProxy(),
-    keySetupEndpoint(),
+    openAiRealtimeProxy({ realtime, debugLog: !embedded }),
+    googlePlacesContextProxy({ resolveApiKey: resolveGoogleKey }),
+    ...(embedded ? [] : [keySetupEndpoint()]),
   ];
 }
 

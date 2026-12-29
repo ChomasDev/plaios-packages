@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: tiktok-series
 name: TikTok Series Research
-version: 0.2.1
+version: 0.2.2
 description: Real viral TikToks of the last days (Apify) plus the go2match series bible, to write one episode script per day
 interfaces:
   - id: tiktok-series.action
@@ -13,6 +13,7 @@ interfaces:
     description: Scrapes recent viral TikToks with metrics and transcripts and returns today's episode brief
     surfaces: [network, web]
     permissions: [network.http, web.search]
+    environmentKeys: [TIKTOK_SERIES_QUERIES]
     required: [env]
     config:
       - { key: apifyToken, env: APIFY_TOKEN, type: secret, required: true, description: Apify API token }

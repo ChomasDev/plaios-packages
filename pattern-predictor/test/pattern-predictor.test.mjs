@@ -25,7 +25,7 @@ test("asks a few minutes early and shifts weekdays when that crosses midnight", 
   assert.equal(askCron(8 * 60, [0, 1, 2, 3, 4, 5, 6], 5), "55 7 * * *");
 });
 
-function fixture() {
+function fixture(options = {}) {
   const tasks = new Map();
   const scheduler = {
     validate: (expression) => expression.trim().split(/\s+/).length === 5,
@@ -73,6 +73,8 @@ function fixture() {
     userId: "thomas",
     outputChannel: "telegram",
     clock: () => now,
+    ownerId: "thomas",
+    ...options,
   });
   return { adapter, tasks, prompts, provider, setNow: (iso) => { now = new Date(iso); } };
 }
@@ -100,7 +102,7 @@ test("learns a habit once, asks before the usual time once a day, and stops when
   assert.equal(messages[0].userId, "thomas");
   assert.match(messages[0].text, /Do not do it yet/);
 
-  const dismissed = await adapter.execute({ action: "dismiss", idOrKey: "lights-off-night" }, { callId: "t" });
+  const dismissed = await adapter.execute({ action: "dismiss", idOrKey: "lights-off-night" }, { callId: "t", userId: "thomas" });
   assert.equal(dismissed.data.prediction.status, "dismissed");
   assert.equal(tasks.has(predictions[0].id), false);
   setNow("2026-09-12T21:55:00Z");
@@ -136,17 +138,17 @@ test("adds, checks and removes predictions through the capability", async () => 
   await new Promise((resolve) => setImmediate(resolve));
   const none = { idOrKey: null, description: null, actionPrompt: null, time: null, weekdays: null };
 
-  const added = await adapter.execute({ ...none, action: "add", description: "idee per i video", actionPrompt: "Proponi tre idee video.", time: "22:15", weekdays: "1-5" }, { callId: "t" });
+  const added = await adapter.execute({ ...none, action: "add", description: "idee per i video", actionPrompt: "Proponi tre idee video.", time: "22:15", weekdays: "1-5" }, { callId: "t", userId: "thomas" });
   assert.equal(added.success, true);
   assert.equal(added.data.prediction.key, "idee-per-i-video");
   assert.deepEqual(added.data.prediction.weekdays, [1, 2, 3, 4, 5]);
   assert.equal(tasks.get(added.data.prediction.id).expression, "10 22 * * 1,2,3,4,5");
-  assert.equal((await adapter.execute({ ...none, action: "add", description: "x", actionPrompt: "x", time: "25:00" }, { callId: "t" })).success, false);
+  assert.equal((await adapter.execute({ ...none, action: "add", description: "x", actionPrompt: "x", time: "25:00" }, { callId: "t", userId: "thomas" })).success, false);
 
   const checked = await adapter.check("spegnere la luce");
   assert.deepEqual([checked.days, checked.slotDays, checked.qualifies], [3, 3, true]);
 
-  const removed = await adapter.execute({ ...none, action: "remove", idOrKey: "idee-per-i-video" }, { callId: "t" });
+  const removed = await adapter.execute({ ...none, action: "remove", idOrKey: "idee-per-i-video" }, { callId: "t", userId: "thomas" });
   assert.equal(removed.success, true);
   assert.equal(tasks.has(added.data.prediction.id), false);
   assert.equal((await adapter.listPredictions()).length, 0);
@@ -154,4 +156,85 @@ test("adds, checks and removes predictions through the capability", async () => 
   await adapter.stop();
   await listening;
   await provider.close();
+});
+
+test("Canvas offers only active suggestions and dismisses by exact id without running the prompt", async (t) => {
+  const { adapter, tasks, provider } = fixture();
+  const messages = [];
+  const listening = adapter.start(async (message) => messages.push(message));
+  t.after(async () => { await adapter.stop(); await listening; await provider.close(); });
+
+  const context = { userId: "thomas" };
+  const [prediction] = await adapter.analyze();
+  assert.deepEqual(await adapter.canvasSuggestions(context), [{
+    id: prediction.id, title: "spegni la luce", prompt: "Spegni tutte le luci.",
+    minuteOfDay: prediction.minuteOfDay, weekdays: prediction.weekdays, timezone: "Europe/Rome",
+    detail: "visto in 3 giorni",
+  }]);
+  assert.equal(await adapter.dismissCanvasSuggestion(context, prediction.key), false);
+  assert.equal(tasks.has(prediction.id), true);
+  assert.equal(await adapter.dismissCanvasSuggestion(context, prediction.id), true);
+  assert.equal(tasks.has(prediction.id), false);
+  assert.equal(await adapter.dismissCanvasSuggestion(context, prediction.id), false);
+  assert.deepEqual(await adapter.canvasSuggestions(context), []);
+  assert.deepEqual(messages, []);
+});
+
+test("prediction tools and Canvas block foreign users, guests, cancellations and owner mismatches", async (t) => {
+  const { adapter, provider } = fixture();
+  t.after(() => provider.close());
+  const prediction = await adapter.addPrediction({ description: "Test", actionPrompt: "Invia Test.", time: "07:00" });
+  for (const context of [
+    {}, { userId: "other" }, { userId: "thomas", signal: AbortSignal.abort() },
+    { userId: "thomas", guest: { instructions: "guest" } },
+    { userId: "thomas", metadata: { anonymous: true } },
+  ]) {
+    assert.deepEqual(await adapter.canvasSuggestions(context), []);
+    assert.equal(await adapter.dismissCanvasSuggestion(context, prediction.id), false);
+    assert.equal((await adapter.execute({ action: "list" }, context)).success, false);
+  }
+
+  for (const metadata of [{ guest: true }, { anonymous: true }]) {
+    const result = await adapter.execute({ action: "dismiss", idOrKey: prediction.id }, { userId: "thomas", metadata });
+    assert.equal(result.error.code, "PREDICTION_FORBIDDEN");
+  }
+  assert.equal((await adapter.canvasSuggestions({ userId: "thomas" })).length, 1);
+
+  const mismatch = fixture({ ownerId: "other" });
+  t.after(() => mismatch.provider.close());
+  assert.deepEqual(await mismatch.adapter.canvasSuggestions({ userId: "thomas" }), []);
+  assert.equal(await mismatch.adapter.dismissCanvasSuggestion({ userId: "thomas" }, prediction.id), false);
+  await assert.rejects(mismatch.adapter.microfrontendData(), /configured owner/);
+});
+
+test("foreign and guest history never reaches the model or the suggestion feed", async (t) => {
+  const memory = {
+    async recall() {
+      return ["other", "thomas", undefined].map((userId, index) => ({
+        id: "message-" + index, kind: "working", content: "private", userId,
+        metadata: { namespace: "chat-history", role: "user", guest: index === 1 },
+        createdAt: new Date("2026-09-10T09:00:00Z"),
+      }));
+    },
+  };
+  const { adapter, prompts, provider } = fixture({ memory });
+  t.after(() => provider.close());
+  assert.deepEqual(await adapter.analyze(), []);
+  assert.deepEqual(prompts, []);
+  assert.deepEqual(await adapter.canvasSuggestions({ userId: "thomas" }), []);
+});
+
+test("a restarted instance cannot reassign existing predictions to a new owner", async (t) => {
+  const { adapter, provider } = fixture();
+  t.after(() => provider.close());
+  await adapter.addPrediction({ description: "Test", actionPrompt: "Invia Test.", time: "07:00" });
+  const database = provider.scope("pattern-predictor");
+  const original = fixture({ database });
+  const replacement = fixture({ database, ownerId: "other", userId: "other" });
+  t.after(() => original.provider.close());
+  t.after(() => replacement.provider.close());
+
+  assert.equal((await original.adapter.canvasSuggestions({ userId: "thomas" })).length, 1);
+  await assert.rejects(replacement.adapter.canvasSuggestions({ userId: "other" }), /another user/);
+  assert.equal((await replacement.adapter.execute({ action: "list" }, { userId: "other" })).success, false);
 });

@@ -39,6 +39,7 @@ export default function GodsEyeViewAction({
   const [frameUrl, setFrameUrl] = useState(() =>
     embeddedUrl(data?.lastView?.url ?? data?.baseUrl),
   );
+  const [serverReady, setServerReady] = useState(data?.serverReady ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(data?.serverError ?? "");
   const [bridgeStatus, setBridgeStatus] = useState<
@@ -52,19 +53,22 @@ export default function GodsEyeViewAction({
     try {
       return new URL(frameUrl).origin;
     } catch {
-      return "*";
+      return null;
     }
   }, [frameUrl]);
 
   useEffect(() => {
     setActiveView(data?.lastView ?? null);
+    setFrameUrl(embeddedUrl(data?.lastView?.url ?? data?.baseUrl));
+    setServerReady(data?.serverReady ?? false);
     setError(data?.serverError ?? "");
-  }, [data?.lastView, data?.serverError]);
+  }, [data?.baseUrl, data?.lastView, data?.serverError, data?.serverReady]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (event.origin !== frameOrigin || event.data?.type !== MESSAGE_TYPE)
-        return;
+      if (!frameOrigin || event.source !== iframeRef.current?.contentWindow ||
+          event.origin !== frameOrigin || event.data?.type !== MESSAGE_TYPE) return;
+
       if (
         event.data.kind === "prompt" &&
         typeof event.data.prompt === "string"
@@ -87,7 +91,12 @@ export default function GodsEyeViewAction({
       try {
         const update = await data.actions.sync(lastSequence.current);
         if (stopped) return;
+
+        setServerReady(update.serverReady);
         if (update.serverError) setError(update.serverError);
+
+        if (!update.serverReady) return;
+
         if (update.lastView) setActiveView(update.lastView);
         if (update.commands.length) {
           pending.current.push(...update.commands);
@@ -117,7 +126,8 @@ export default function GodsEyeViewAction({
 
   function flushCommands(): void {
     const frame = iframeRef.current?.contentWindow;
-    if (!frame || pending.current.length === 0) return;
+    if (!frame || !frameOrigin || pending.current.length === 0) return;
+
     setBridgeStatus("working");
     for (const envelope of pending.current.splice(0)) {
       frame.postMessage(
@@ -147,6 +157,7 @@ export default function GodsEyeViewAction({
         openOnMac: false,
       });
       setActiveView(result);
+      setServerReady(true);
       setFrameUrl(embeddedUrl(result.url));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -198,6 +209,7 @@ export default function GodsEyeViewAction({
             <button
               className="gev-open-button"
               type="button"
+              disabled={!serverReady || !frameOrigin}
               onClick={() =>
                 window.open(frameUrl, "_blank", "noopener,noreferrer")
               }
@@ -239,18 +251,20 @@ export default function GodsEyeViewAction({
           ) : null}
 
           <div className="gev-webview-wrap">
-            <iframe
-              ref={iframeRef}
-              key={frameUrl}
-              className="gev-webview"
-              src={frameUrl}
-              title="God's Eye View live globe"
-              allow="microphone; camera; geolocation; clipboard-write; fullscreen"
-              onLoad={() => {
-                setBridgeStatus("ready");
-                flushCommands();
-              }}
-            />
+            {serverReady && frameOrigin && (
+              <iframe
+                ref={iframeRef}
+                key={frameUrl}
+                className="gev-webview"
+                src={frameUrl}
+                title="God's Eye View live globe"
+                allow="microphone; camera; geolocation; clipboard-write; fullscreen"
+                onLoad={() => {
+                  setBridgeStatus("ready");
+                  flushCommands();
+                }}
+              />
+            )}
           </div>
 
           <footer className="gev-status-strip">
@@ -306,7 +320,8 @@ export default function GodsEyeViewAction({
 }
 
 function embeddedUrl(value?: string): string {
-  if (!value) return "http://localhost:4173/?agent_os=1";
+  if (!value) return "";
+
   try {
     const url = new URL(value);
     url.searchParams.set("agent_os", "1");

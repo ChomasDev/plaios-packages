@@ -1,0 +1,35 @@
+schemaVersion: 1
+id: project-brain
+name: Project Brain
+version: 0.1.0
+description: Reconnect project decisions, topic branches and contextual reminders across chats.
+interfaces:
+  - id: project-brain.context
+    kind: context
+    name: ProjectBrain
+    className: ProjectBrain
+    entry: .
+    export: .
+    surfaces: [local]
+    description: Recall relevant project notes and recent linked turns for each signed-in user.
+    required: [database]
+    optional: [events]
+    permissions: [projects.read, projects.write]
+    config:
+      - key: contextBudget
+        type: number
+        default: 2400
+        description: Total character budget per turn for labels and recalled text (256–12000).
+      - key: historyLimit
+        type: number
+        default: 240
+        description: Linked conversation excerpts per user (0–1000). Zero disables recording and recall of excerpts.
+    capability:
+      id: project.brain
+      version: 1.0.0
+      name: project_brain
+      description: Manage project facts, decisions, topic branches and contextual reminders.
+      permissions: [projects.read, projects.write]
+      tags: [project, decision, reminder, progetto, decisioni, promemoria]
+    startup: { when: always }
+    web: { entry: ./web/context, export: default, styles: ./web/styles.css }

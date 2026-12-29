@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SshCapability } from "@plaios/action-ssh";
-
+import { SshRemoteClient } from "@plaios/remote-client";
 import { T3CodeCapability, T3ToolError, openCommand, resolveProject } from "../dist/src/index.js";
 
 const context = { runId: "run-1", callId: "call-1", startedAt: new Date() };
@@ -36,7 +35,7 @@ test("resolves projects by title, folder, id and unique partial name", () => {
 
 test("opens a project in the desktop app over the paired SSH Mac", async () => {
   const commands = [];
-  const mac = new SshCapability({
+  const mac = new SshRemoteClient({
     env,
     devices: JSON.stringify([{ id: "mac", name: "Mac", host: "100.81.121.78", user: "thomas", os: "macos", privateKeyPath: "/tmp/k" }]),
     ssh: async (request) => {
@@ -55,6 +54,69 @@ test("opens a project in the desktop app over the paired SSH Mac", async () => {
   assert.equal(failed.error.code, "OPEN_FAILED");
   assert.match(failed.error.message, /desktop app/);
   assert.equal(openCommand("/a/it's"), `env -u SSH_CONNECTION -u SSH_TTY -u SSH_CLIENT "$HOME/.t3/bin/t3" app '/a/it'\\''s' && echo T3_APP_OPENED`);
+});
+
+test("only project and thread reads are idempotent and bypass the Mac", async () => {
+  const client = fakeClient();
+  const action = new T3CodeCapability({
+    env,
+    client,
+    mac: { execute: async () => assert.fail("a read contacted the Mac") },
+  });
+  const { execution } = action.manifest;
+
+  assert.equal(execution.idempotent, false);
+  assert.deepEqual(execution.idempotentActions, ["list_projects", "read_thread", "list_threads"]);
+
+  for (const name of execution.idempotentActions) {
+    const result = await action.execute({ action: name, threadId: "t-1" }, context);
+
+    assert.equal(result.success, true);
+  }
+
+  assert.deepEqual(client.calls.map(({ tool }) => tool), [
+    "t3_project_list",
+    "t3_thread_read",
+    "t3_thread_list",
+  ]);
+});
+
+test("open_project forwards the target and context and preserves remote errors", async () => {
+  const failure = { success: false, error: { code: "OFFLINE", message: "offline", retryable: true } };
+  const calls = [];
+  const action = new T3CodeCapability({
+    env: { get: (name) => name === "T3_SSH_DEVICE" ? "desk" : undefined },
+    client: fakeClient(),
+    devices: "ignored by an injected client",
+    mac: {
+      async execute(input, executionContext) {
+        calls.push({ input, executionContext });
+        return failure;
+      },
+    },
+  });
+
+  const result = await action.execute({ action: "open_project", project: "voya" }, context);
+
+  assert.equal(result, failure);
+  assert.deepEqual(calls, [{
+    input: { action: "exec", deviceId: "desk", command: openCommand(projects[0].workspaceRoot) },
+    executionContext: context,
+  }]);
+});
+
+test("the built-in client validates the configured Mac before opening a project", async () => {
+  const action = new T3CodeCapability({
+    env,
+    client: fakeClient(),
+    macDevice: "studio",
+    devices: JSON.stringify([{ id: "studio", host: "studio.invalid", user: "test" }]),
+  });
+
+  const result = await action.execute({ action: "open_project", project: "voya" }, context);
+
+  assert.equal(result.error.code, "MISSING_KEY");
+  assert.equal(result.error.retryable, false);
 });
 
 test("launches an agent in the project or a new worktree", async () => {

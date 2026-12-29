@@ -1,0 +1,27 @@
+schemaVersion: 1
+id: night-reflection
+name: Night Reflection
+version: 0.1.0
+description: Find related memories and recurring procedures for owner review
+interfaces:
+  - id: night-reflection.input
+    kind: input
+    name: NightReflectionAdapter
+    className: NightReflectionAdapter
+    entry: .
+    export: .
+    description: Run a local memory review manually or on an opt-in daily schedule
+    channel: night-reflection
+    surfaces: [local]
+    permissions: [memory.read, memory.write, reflection.read, reflection.write]
+    required: [database, memory]
+    optional: [events]
+    capability:
+      id: reflection.manage
+      name: manage_reflection
+      version: 1.0.0
+      description: Run the memory analysis or inspect its status and finding counts.
+      permissions: [memory.read, reflection.read, reflection.write]
+      tags: [memory, reflection, consolidation, review]
+    startup: { when: always }
+    web: { entry: ./web/input, export: default, styles: ./web/styles.css }

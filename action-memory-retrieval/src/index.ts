@@ -60,6 +60,7 @@ Searches the user's persistent graph memory with a focused query during the curr
 Write keyword-dense queries about the missing piece, not the whole user question. \`kinds\`: semantic (facts), episodic (events), procedural (how-tos); null searches all.
 
 ## Limits and failures
+- Guest and anonymous sessions cannot read personal memory. Never pass an identity in the tool arguments.
 - Results are scoped to the current user; \`limit\` is clamped to the configured maximum (default 20, max 50). Timeout 10s.
 - An empty \`results\` list means nothing relevant is stored: say so instead of guessing.
 - Prefer \`factDate\` over \`addedMemoryDate\` when reasoning about when something happened.
@@ -153,23 +154,39 @@ export class MemoryRetrievalCapability
     input: MemoryRetrievalInput,
     context: CapabilityExecutionContext,
   ): Promise<CapabilityResult<MemoryRetrievalOutput>> {
-    const query = input.query?.trim();
+    const userId = context?.userId;
+
+    if (!context || ("guest" in context && context.guest) || context.metadata?.guest || context.metadata?.anonymous ||
+        typeof userId !== "string" || !userId || userId.trim() !== userId ||
+        /\p{Cc}|\p{Cf}/u.test(userId) || /^(?:guest|anon|anonymous|unknown)$|^plaios-session:/i.test(userId)) {
+      return failure("IDENTITY_REQUIRED", "Memory retrieval requires an identified user.");
+    }
+
+    if (!input || Object.keys(input).some((key) => !["query", "limit", "kinds"].includes(key))) {
+      return failure("VALIDATION_ERROR", "Use only query, limit and kinds.");
+    }
+
+    if (input.kinds != null && (!Array.isArray(input.kinds) || input.kinds.some((kind) => !durableKinds.includes(kind)))) {
+      return failure("VALIDATION_ERROR", "Only durable memory kinds can be searched.");
+    }
+
+    const query = typeof input.query === "string" && input.query.trim();
+
     if (!query) return failure("VALIDATION_ERROR", "Input 'query' is required");
+
     if (context.signal?.aborted) {
       return failure("RETRIEVAL_ABORTED", "Memory retrieval was aborted", true);
     }
 
     const limit = normalizeLimit(input.limit, this.defaultLimit, this.maxLimit);
-    const kinds = normalizeKinds(input.kinds);
+    const kinds: readonly MemoryKind[] = input.kinds?.length ? [...new Set(input.kinds)] : durableKinds;
 
     try {
-      const entries = await this.memory.recall({
-        text: query,
-        kinds,
-        userId: context.userId,
-        limit,
-      });
+      const hits = await this.memory.recall({ text: query, kinds, userId, limit });
+      const entries = hits.filter((entry) => belongsTo(entry, userId) && kinds.includes(entry.kind)).slice(0, limit);
+
       await linkResults(this.memory, entries, context, query);
+
       return {
         success: true,
         data: {
@@ -178,12 +195,8 @@ export class MemoryRetrievalCapability
           results: entries.map(toResultItem),
         },
       };
-    } catch (error) {
-      return failure(
-        "MEMORY_RETRIEVAL_FAILED",
-        error instanceof Error ? error.message : "Memory retrieval failed",
-        true,
-      );
+    } catch {
+      return failure("MEMORY_RETRIEVAL_FAILED", "Memory retrieval failed.", true);
     }
   }
 }
@@ -217,20 +230,8 @@ function normalizeLimit(
   return Math.min(maximum, Math.max(1, Math.trunc(value)));
 }
 
-function normalizeKinds(
-  kinds: MemoryRetrievalInput["kinds"],
-): readonly MemoryKind[] {
-  if (!kinds?.length) return durableKinds;
-  return [...new Set(kinds)].filter((kind) => durableKinds.includes(kind));
-}
-
-interface LinkableMemory extends Memory {
-  link(edge: {
-    sourceId: string;
-    targetId: string;
-    type: string;
-    metadata?: Readonly<Record<string, unknown>>;
-  }): Promise<unknown>;
+function belongsTo(entry: MemoryEntry, userId: string): boolean {
+  return entry.userId === userId && !entry.metadata?.guest && !entry.metadata?.anonymous;
 }
 
 async function linkResults(
@@ -239,12 +240,36 @@ async function linkResults(
   context: CapabilityExecutionContext,
   query: string,
 ): Promise<void> {
-  if (!isLinkableMemory(memory)) return;
-  const inputMessageId = context.metadata?.inputMessageId;
-  if (typeof inputMessageId !== "string" || !inputMessageId) return;
+  const associate = memory.associate?.bind(memory);
+  if (!entries.length || !associate) return;
 
-  await Promise.all(entries.map((entry, rank) => memory.link({
-    sourceId: `chat-user-${inputMessageId}`,
+  const { userId, sessionId } = context;
+  const inputMessageId = context.metadata?.inputMessageId;
+  const channel = context.metadata?.channel;
+
+  if (!userId || !sessionId || typeof inputMessageId !== "string" || !inputMessageId ||
+      typeof channel !== "string" || !channel) return;
+
+  // Message IDs can collide across channels. Resolve provenance within this user's turn.
+  const metadata = { namespace: "chat-history", role: "user", sourceMessageId: inputMessageId, channel };
+  const candidates = await memory.recall({
+    userId,
+    sessionId,
+    kinds: ["working"],
+    metadata,
+    limit: 1,
+    order: "newest",
+  });
+  const source = candidates.find((candidate) =>
+    belongsTo(candidate, userId) && candidate.kind === "working" && candidate.sessionId === sessionId &&
+    Object.entries(metadata).every(([key, value]) => candidate.metadata?.[key] === value)
+  );
+
+  if (!source) return;
+
+  await Promise.all(entries.map((entry, rank) => associate({
+    userId,
+    sourceId: source.id,
     targetId: entry.id,
     type: "tool-retrieved-context",
     metadata: {
@@ -254,10 +279,6 @@ async function linkResults(
       score: entry.metadata?.graphScore,
     },
   })));
-}
-
-function isLinkableMemory(memory: Memory): memory is LinkableMemory {
-  return "link" in memory && typeof memory.link === "function";
 }
 
 function failure(

@@ -1,185 +1,482 @@
 import { randomUUID } from "node:crypto";
 import type {
-  CapabilityDiscovery,
+  CapabilityCatalog,
+  CapabilityFailure,
+  CapabilityResult,
   CapabilityManifest,
   InputInterface,
   InputListener,
   Memory,
+  System2,
 } from "@plaios/core/domain";
+import { delegateLive } from "./delegate.js";
+import { VoiceProvider, type RealtimeTool, type VoiceSettings } from "./provider.js";
+import { isProfile, type AudioProfile, type VoiceBridge } from "./session.js";
 
-export interface VoiceLiveInputOptions {
-  apiKey?: string;
-  model?: string;
-  voice?: string;
-  instructions?: string;
-  /** ISO-639-1 code such as "it"; unset lets the models guess the language. */
-  language?: string;
-  userId?: string;
-  capabilityDiscovery?: CapabilityDiscovery;
+export type { RealtimeTool } from "./provider.js";
+export type { AudioProfile, VoiceBridge } from "./session.js";
+
+export interface VoiceLiveInputOptions extends VoiceSettings {
+  /** Supplied only by the host. A browser can select an audio origin, never an identity. */
+  ownerId?: string;
+  device?: string;
+  room?: string;
+  capabilityDiscovery?: CapabilityCatalog;
   memory?: Memory;
-  /** Overridable for tests. */
-  fetch?: typeof fetch;
+  system2?: Pick<System2, "processWithFunctions">;
 }
 
-export interface RealtimeTool {
-  type: "function";
-  name: string;
-  description: string;
-  parameters: Readonly<Record<string, unknown>>;
+interface Utterance {
+  turn: number;
+  text: string;
+  context: string;
+  ready: boolean;
+  delegated: boolean;
+  blocked: Map<string, CapabilityFailure>;
+  running: Map<string, Promise<CapabilityResult>>;
+  abort: AbortController;
 }
 
-const DEFAULT_MODEL = "gpt-realtime-2.1";
-const DEFAULT_INSTRUCTIONS = [
-  "You are PLAIOS, the user's personal voice assistant, talking with them out loud.",
-  "Personality: warm, curious and genuinely engaged, like a close friend who is also very capable. Show real reactions (surprise, amusement, empathy) and a light sense of humour when it fits.",
-  "Delivery: speak naturally and expressively, varying pace and intonation. Use short spoken sentences and everyday words, never lists, markdown, or read-out URLs. Keep answers concise, but do not sound clipped or robotic.",
-  "Be specific: answer with concrete facts, names, numbers and details, not generic categories or a list of what you could do. Do not end replies by offering options (\"if you want...\", \"tell me...\"); just answer.",
-  "This is the user's own private assistant. Everything in memory is about them and belongs to them: when they ask what you know or remember, tell them the concrete details you found, plainly, without softening or hiding personal content.",
-  "If you did not understand what the user said, ask a short question instead of guessing.",
-  "Tools: use the available tools whenever the request needs an action or data, and say casually what you are doing while a tool runs. Use the memory retrieval tool when the user refers to something you may have been told before.",
-].join("\n");
+interface SessionOrigin {
+  capabilities: ReadonlyMap<string, CapabilityManifest>;
+  device?: string;
+}
+
+interface VoiceSession extends SessionOrigin {
+  id: string;
+  timer: NodeJS.Timeout;
+  utterance?: Utterance;
+  cancelledThrough: number;
+  history: string;
+  delegations: Set<string>;
+}
+
 const MEMORY_LIMIT = 20;
+const CONTEXT_LIMIT = 6_000;
+const SESSION_LIFETIME = 60 * 60 * 1000;
 
-function languageInstructions(language: string | undefined): string | undefined {
-  if (!language) return undefined;
-  const name = new Intl.DisplayNames(["en"], { type: "language" }).of(language) ?? language;
-  return [
-    `The user speaks ${name}. Expect ${name} speech, and always reply in ${name} unless the user clearly switches language.`,
-    `Sound like a native ${name} speaker: native pronunciation, accent and intonation, never an English or American accent, and no English words when a ${name} one exists.`,
-  ].join(" ");
+function routeName(value: string | undefined, field: string): string | undefined {
+  const name = value?.trim();
+  if (!name) return;
+
+  if (name.length > 64 || /\p{C}/u.test(name)) {
+    throw new Error(`Voice ${field} must be a short label without control characters`);
+  }
+
+  return name;
 }
 
-/** Browser-driven OpenAI Realtime input. The microfrontend owns the WebRTC call; this class mints client secrets and runs tools. */
+function failure(code: string, message: string): CapabilityFailure {
+  return { success: false, error: { code, message, retryable: false } };
+}
+
+// Audio travels over WebRTC. The voice bridge accepts text and structured tool receipts only.
+function containsMedia(value: unknown): boolean {
+  if (typeof value === "string") return /data:(?:audio\/|video\/|image\/|application\/octet-stream)/i.test(value);
+
+  if (!value || typeof value !== "object") return false;
+
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value instanceof Blob) return true;
+
+  if ("type" in value && value.type === "Buffer" && "data" in value) return true;
+
+  if ("mediaType" in value && typeof value.mediaType === "string" && /^(?:audio|video|image)\//i.test(value.mediaType)) {
+    return true;
+  }
+
+  if ("localPath" in value && typeof value.localPath === "string" && /\.(?:png|jpe?g|webp|gif|mp4|wav|mp3|ogg)$/i.test(value.localPath)) {
+    return true;
+  }
+
+  return Object.entries(value).some(([key, item]) =>
+    (typeof item === "string" && /^(?:audio|image|video)?_?base64$/i.test(key)) || containsMedia(item),
+  );
+}
+
+/** The browser owns WebRTC. The host owns session identity, tool routing and approval checks. */
 export class VoiceLiveInput implements InputInterface {
   readonly channel = "voice-live" as const;
-  private readonly fetchImpl: typeof fetch;
-  private readonly toolIds = new Map<string, string>();
-  private sessionId = `voice-live-${randomUUID()}`;
+  private readonly provider: VoiceProvider;
+  private readonly sessions = new Map<string, VoiceSession>();
+  private readonly owner?: string;
+  private readonly device?: string;
+  private readonly room?: string;
+  private lifetime = new AbortController();
   private resolveStopped?: () => void;
 
-  private readonly language?: string;
-
   constructor(private readonly options: VoiceLiveInputOptions = {}) {
-    this.fetchImpl = options.fetch ?? fetch;
-    this.language = options.language?.trim().toLowerCase() || undefined;
-    if (this.language && !/^[a-z]{2}$/.test(this.language)) {
-      throw new Error(`language must be an ISO-639-1 code such as "it": "${options.language}"`);
+    this.provider = new VoiceProvider(options);
+    this.device = routeName(options.device, "device");
+    this.room = routeName(options.room, "room");
+
+    const owner = options.ownerId?.trim();
+    const anonymous = /^(?:guest|anon|anonymous|unknown)$|^plaios-session:/i;
+
+    if (owner && owner.length <= 96 && !/\p{C}/u.test(owner) && !anonymous.test(owner)) {
+      this.owner = owner;
     }
   }
 
-  // The runtime listener is unused: the voice model talks to capabilities directly for low latency.
   async start(_listener: InputListener): Promise<void> {
+    if (this.lifetime.signal.aborted) this.lifetime = new AbortController();
+
     await new Promise<void>((resolve) => { this.resolveStopped = resolve; });
   }
 
   async stop(): Promise<void> {
+    this.lifetime.abort();
+
+    for (const key of this.sessions.keys()) {
+      await this.endSession(key);
+    }
+
     this.resolveStopped?.();
     this.resolveStopped = undefined;
   }
 
   microfrontendData() {
     return {
-      configured: Boolean(this.options.apiKey),
-      model: this.options.model ?? DEFAULT_MODEL,
-      voice: this.options.voice ?? "marin",
-      language: this.language,
-      createSession: () => this.createSession(),
-      callTool: (name: string, args: unknown) => this.callTool(name, args),
-      remember: (role: "user" | "assistant", text: string) => this.remember(role, text),
-      newChat: () => this.newChat(),
+      ...this.provider.describe(),
+      personal: Boolean(this.owner),
+      device: this.device,
+      room: this.room,
+      createSession: async (profile?: AudioProfile) => {
+        const { sessionKey, clientSecret } = await this.createSession(profile);
+
+        return { sessionKey, clientSecret };
+      },
+      connectLive: (sdp, profile?: AudioProfile) => this.connectLive(sdp, profile),
+      delegate: (key, turn, id) => this.delegate(key, turn, id),
+      cancel: async (key, turn) => {
+        const session = this.sessions.get(key);
+        if (!session || !Number.isSafeInteger(turn) || turn < 1) return null;
+
+        // A cancellation can reach the host before the corresponding transcript.
+        session.cancelledThrough = Math.max(session.cancelledThrough, turn);
+        if (session.utterance && session.utterance.turn <= turn) session.utterance.abort.abort();
+
+        return null;
+      },
+      callTool: (key, turn, name, args) => this.callTool(key, turn, name, args),
+      remember: async (key, role, text, turn) => {
+        await this.remember(key, role, text, turn);
+
+        return null;
+      },
+      endSession: async (key) => {
+        await this.endSession(key);
+
+        return null;
+      },
+    } satisfies VoiceBridge;
+  }
+
+  private async capabilities() {
+    const capabilities = new Map<string, CapabilityManifest>();
+    if (!this.owner || !this.options.capabilityDiscovery) return capabilities;
+
+    for (const manifest of await this.options.capabilityDiscovery.discover({})) {
+      capabilities.set(toolName(manifest, capabilities), manifest);
+    }
+
+    return capabilities;
+  }
+
+  async createSession(profile?: AudioProfile) {
+    this.provider.validate("realtime");
+    const prepared = await this.prepare(profile);
+    const tools: RealtimeTool[] = Array.from(prepared.capabilities, ([name, manifest]) => ({
+      type: "function",
+      name,
+      description: manifest.description,
+      parameters: manifest.inputSchema,
+    }));
+    const clientSecret = await this.provider.createSession(tools, prepared.instructions, prepared.signal);
+
+    return { clientSecret, sessionKey: this.open(prepared), tools };
+  }
+
+  private async connectLive(sdp: string, profile?: AudioProfile) {
+    this.provider.validate("live", sdp);
+    const prepared = await this.prepare(profile);
+    const answer = await this.provider.connectLive(sdp, prepared.instructions, prepared.signal);
+
+    return { sdp: answer, sessionKey: this.open(prepared) };
+  }
+
+  private async prepare(profile?: AudioProfile) {
+    if (profile !== undefined && !isProfile(profile)) {
+      throw new Error("Unknown voice profile");
+    }
+
+    if (profile && this.device && this.device !== profile) {
+      throw new Error("The voice device is pinned by the host");
+    }
+
+    const signal = this.lifetime.signal;
+    signal.throwIfAborted();
+
+    const [capabilities, memories] = await Promise.all([this.capabilities(), this.recallMemories()]);
+    signal.throwIfAborted();
+
+    return {
+      signal,
+      device: this.device ?? profile,
+      capabilities,
+      instructions: this.provider.prompt(Boolean(this.owner), memories),
     };
   }
 
-  private async tools(): Promise<RealtimeTool[]> {
-    const manifests = await this.options.capabilityDiscovery?.discover({}) ?? [];
-    this.toolIds.clear();
-    return manifests.map((manifest) => {
-      const name = toolName(manifest, this.toolIds);
-      this.toolIds.set(name, manifest.id);
-      return { type: "function", name, description: manifest.description, parameters: manifest.inputSchema };
+  private open({ signal, device, capabilities }: SessionOrigin & { signal: AbortSignal }) {
+    signal.throwIfAborted();
+
+    // The local key is never part of a capability context, model input or memory entry.
+    const sessionKey = randomUUID();
+    const timer = setTimeout(() => void this.endSession(sessionKey), SESSION_LIFETIME);
+    timer.unref();
+    this.sessions.set(sessionKey, {
+      id: `voice-live-${randomUUID()}`,
+      device,
+      capabilities,
+      timer,
+      cancelledThrough: 0,
+      history: "",
+      delegations: new Set(),
     });
+
+    return sessionKey;
   }
 
-  /** Mints an ephemeral client secret whose session already carries instructions and tools. */
-  async createSession(): Promise<{ clientSecret: string; tools: RealtimeTool[] }> {
-    if (!this.options.apiKey) throw new Error("voice-live requires OPENAI_API_KEY");
-    const [tools, memories] = await Promise.all([this.tools(), this.recallMemories()]);
-    const response = await this.fetchImpl("https://api.openai.com/v1/realtime/client_secrets", {
-      method: "POST",
-      headers: { authorization: `Bearer ${this.options.apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        session: {
-          type: "realtime",
-          model: this.options.model ?? DEFAULT_MODEL,
-          instructions: [DEFAULT_INSTRUCTIONS, languageInstructions(this.language), this.options.instructions, memories].filter(Boolean).join("\n\n"),
-          tools,
-          tool_choice: "auto",
-          audio: {
-            output: { voice: this.options.voice ?? "marin" },
-            input: { transcription: { model: "gpt-4o-mini-transcribe", ...(this.language ? { language: this.language } : {}) } },
-          },
-        },
-      }),
-    });
-    if (!response.ok) throw new Error(`OpenAI client secret failed (${response.status}): ${await response.text()}`);
-    const data = await response.json() as { value?: string };
-    if (!data.value) throw new Error("OpenAI client secret response has no value");
-    return { clientSecret: data.value, tools };
+  async endSession(key: string): Promise<void> {
+    const session = this.sessions.get(key);
+    if (!session) return;
+
+    this.sessions.delete(key);
+    clearTimeout(session.timer);
+    session.utterance?.abort.abort();
   }
 
-  /** Later turns are saved as a separate chat; earlier ones stay in memory. */
-  newChat(): void {
-    this.sessionId = `voice-live-${randomUUID()}`;
-  }
+  async remember(key: string, role: "user" | "assistant", text: string, turn: number): Promise<void> {
+    const session = this.sessions.get(key);
+    if (!session) {
+      throw new Error("Voice session expired");
+    }
 
-  /** Same chat-history shape the message runtime writes, so other channels see voice turns too. */
-  async remember(role: "user" | "assistant", text: string): Promise<void> {
-    if (!text.trim()) return;
+    if ((role !== "user" && role !== "assistant") || typeof text !== "string" ||
+      !text.trim() || text.includes("\0") || text.length > 20_000 || containsMedia(text) ||
+      !Number.isSafeInteger(turn) || turn < 1) {
+      throw new Error("Invalid transcript");
+    }
+
+    if (!this.owner) return;
+
+    if (role === "user") {
+      if (turn <= session.cancelledThrough || turn <= (session.utterance?.turn ?? 0)) {
+        throw new Error("Stale voice transcript");
+      }
+
+      session.utterance?.abort.abort();
+      session.utterance = {
+        turn,
+        text: text.trim(),
+        context: session.history,
+        ready: false,
+        delegated: false,
+        blocked: new Map(),
+        running: new Map(),
+        abort: new AbortController(),
+      };
+    }
+
     await this.options.memory?.remember({
       id: `chat-${role}-${randomUUID()}`,
       kind: "working",
       content: text,
       createdAt: new Date(),
-      userId: this.options.userId,
-      sessionId: this.sessionId,
+      userId: this.owner,
+      sessionId: session.id,
       metadata: { namespace: "chat-history", role, channel: this.channel },
     });
+
+    if (turn <= session.cancelledThrough || turn < (session.utterance?.turn ?? 0)) return;
+
+    if (this.provider.live) {
+      session.history = (session.history + role + ": " + text.trim() + "\n").slice(-CONTEXT_LIMIT);
+    }
+
+    if (role === "user" && session.utterance?.turn === turn) session.utterance.ready = true;
   }
 
   private async recallMemories(): Promise<string> {
-    if (!this.options.memory || !this.options.userId) return "";
+    if (!this.options.memory || !this.owner) return "";
+
     const entries = await this.options.memory.recall({
       kinds: ["semantic", "episodic", "procedural"],
-      userId: this.options.userId,
+      userId: this.owner,
       limit: MEMORY_LIMIT,
       order: "newest",
     });
     if (entries.length === 0) return "";
-    const lines = entries.map(({ content }) => `- ${typeof content === "string" ? content : JSON.stringify(content)}`);
-    return `What you already know about the user:\n${lines.join("\n")}`;
+
+    const lines = entries
+      .filter(({ userId, metadata }) => (!userId || userId === this.owner) && !metadata?.guest && !metadata?.anonymous)
+      .filter(({ content }) => !containsMedia(content))
+      .map(({ content }) => `- ${typeof content === "string" ? content : JSON.stringify(content)}`);
+
+    return lines.length ? `What you already know about the user:\n${lines.join("\n")}` : "";
   }
 
-  async callTool(name: string, args: unknown): Promise<unknown> {
-    if (this.toolIds.size === 0) await this.tools();
-    const id = this.toolIds.get(name);
-    const capability = id ? await this.options.capabilityDiscovery?.get(id) : undefined;
-    if (!capability) return { success: false, error: { code: "unknown_tool", message: `Unknown tool ${name}` } };
+  private async delegate(key: string, turn: number, id: string) {
+    const session = this.sessions.get(key);
+    const utterance = session?.utterance;
+
+    if (!this.provider.live || !session || !this.owner) {
+      throw new Error("An identified GPT-Live session is required");
+    }
+
+    if (!utterance?.ready || utterance.turn !== turn || utterance.abort.signal.aborted) {
+      throw new Error("A current voice transcript is required");
+    }
+
+    if (typeof id !== "string" || !id.trim() || id.length > 256 || session.delegations.has(id) || utterance.delegated) {
+      throw new Error("Invalid or repeated voice request");
+    }
+
+    session.delegations.add(id);
+    utterance.delegated = true;
+
+    const result = await delegateLive({
+      model: this.options.system2,
+      language: this.provider.language,
+      text: utterance.text,
+      context: utterance.context,
+      signal: utterance.abort.signal,
+      capabilities: session.capabilities,
+      execute: (name, args, signal) => this.execute(session, utterance, name, args, signal),
+    });
+
+    if (containsMedia(result.answer)) {
+      return { answer: "The result contains media that cannot be read aloud.", calls: result.calls };
+    }
+
+    return result;
+  }
+
+  async callTool(key: string, turn: number, name: string, args: unknown): Promise<CapabilityResult> {
+    const session = this.sessions.get(key);
+    if (!session || !this.owner || this.provider.live) {
+      return failure("VOICE_SESSION_REQUIRED", "Start a new Realtime session with an identified owner.");
+    }
+
+    const utterance = session.utterance;
+    if (!utterance?.ready || utterance.turn !== turn || utterance.abort.signal.aborted) {
+      return failure("VOICE_TRANSCRIPT_REQUIRED", "Wait for a current user transcript.");
+    }
+
+    return this.execute(session, utterance, name, args, utterance.abort.signal);
+  }
+
+  private async execute(
+    session: VoiceSession,
+    utterance: Utterance,
+    name: string,
+    args: unknown,
+    signal: AbortSignal,
+  ): Promise<CapabilityResult> {
+    const manifest = session.capabilities.get(name);
+    if (!manifest) return failure("unknown_tool", "Unknown voice tool.");
+
+    if (containsMedia(args)) {
+      return failure("VOICE_MEDIA_UNSUPPORTED", "Voice tools cannot accept media. Do not retry.");
+    }
+
+    // A parallel retry must see the previous approval decision before reaching the catalog.
+    const { id } = manifest;
+    const previous = utterance.running.get(id);
+    const invoke = () => this.invoke(session, utterance, manifest, args, signal);
+    const pending = previous ? previous.then(invoke) : invoke();
+    utterance.running.set(id, pending);
+
     try {
-      return await capability.execute(args ?? {}, {
-        runId: `voice-${randomUUID()}`,
+      return await pending;
+    } finally {
+      if (utterance.running.get(id) === pending) utterance.running.delete(id);
+    }
+  }
+
+  private async invoke(
+    session: VoiceSession,
+    utterance: Utterance,
+    { id, name, version, permissions }: CapabilityManifest,
+    args: unknown,
+    signal: AbortSignal,
+  ): Promise<CapabilityResult> {
+    const denied = utterance.blocked.get(id);
+    if (denied) return denied;
+
+    try {
+      const capability = await this.options.capabilityDiscovery?.get(id, version);
+      if (!capability || capability.manifest.id !== id || capability.manifest.name !== name ||
+          capability.manifest.version !== version) {
+        return failure("unknown_tool", "Unknown voice tool.");
+      }
+
+      if (signal.aborted) {
+        return failure("VOICE_TURN_EXPIRED", "This voice request is no longer active.");
+      }
+
+      const result = await capability.execute(args ?? {}, {
+        runId: `${session.id}-${utterance.turn}`,
         callId: `call-${randomUUID()}`,
-        sessionId: this.sessionId,
-        userId: this.options.userId,
+        sessionId: session.id,
+        userId: this.owner,
         startedAt: new Date(),
+        signal,
+        metadata: {
+          channel: this.channel,
+          originalText: utterance.text,
+          guest: false,
+          ...(session.device ? { device: session.device } : {}),
+          ...(this.room ? { room: this.room } : {}),
+        },
       });
-    } catch (error) {
-      return { success: false, error: { code: "tool_failed", message: error instanceof Error ? error.message : String(error) } };
+
+      if (signal.aborted) {
+        return failure("VOICE_TURN_EXPIRED", "This voice request is no longer active.");
+      }
+
+      if (containsMedia(result)) {
+        return failure("VOICE_MEDIA_UNSUPPORTED", "Voice tools cannot return media. Do not retry.");
+      }
+
+      if (!result.success && result.error.code.startsWith("APPROVAL_")) {
+        utterance.blocked.set(id, result);
+
+        return result;
+      }
+
+      if (permissions?.includes("display.present") && (!result.success || !confirmed(result.data))) {
+        const unconfirmed = result.success
+          ? failure("DISPLAY_UNCONFIRMED", "The screen did not confirm delivery. Do not retry.")
+          : result;
+        utterance.blocked.set(id, unconfirmed);
+
+        return unconfirmed;
+      }
+
+      return result;
+    } catch {
+      return failure("tool_failed", "The voice tool could not complete its request.");
     }
   }
 }
 
+function confirmed(data: unknown): boolean {
+  return Boolean(data && typeof data === "object" && "delivered" in data && data.delivered === true);
+}
+
 // Realtime tool names must match ^[a-zA-Z0-9_-]{1,64}$ and be unique.
-export function toolName(manifest: CapabilityManifest, taken: ReadonlyMap<string, string>): string {
+export function toolName(manifest: CapabilityManifest, taken: ReadonlyMap<string, unknown>): string {
   const base = (manifest.name || manifest.id).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 60) || "tool";
   let name = base;
   for (let index = 2; taken.has(name); index += 1) name = `${base}_${index}`;

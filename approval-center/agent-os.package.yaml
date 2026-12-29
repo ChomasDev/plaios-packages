@@ -1,0 +1,24 @@
+schemaVersion: 1
+id: approval-center
+name: Approval center
+version: 0.1.0
+description: Owner review and single-use approval of sensitive PLAIOS actions
+interfaces:
+  - id: approval-center.approvals
+    kind: approvals
+    name: ApprovalCenter
+    className: ApprovalCenter
+    description: Hold sensitive calls until the owner approves the exact request
+    surfaces: [local]
+    required: [database]
+    optional: [events]
+    config:
+      - key: protectedCapabilityIds
+        type: string
+        description: Additional capability IDs that always need approval, separated by commas
+      - key: ttlSeconds
+        type: number
+        default: 600
+        description: Seconds from the original request until expiry (1–86400)
+    startup: { when: always }
+    web: { entry: ./web/approvals, export: default, styles: ./web/styles.css }

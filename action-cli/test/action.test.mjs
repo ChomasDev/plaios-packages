@@ -53,8 +53,16 @@ test("describes only the allowlist to the model", () => {
   assert.doesNotMatch(action.manifest.description, /any CLI command|ssh/i);
 });
 
-test("full mode, the default, runs any command and shells", async () => {
+test("the default only accepts allowlisted commands", async () => {
   const action = new RunCLICommandCapability({ env, cwd: process.cwd() });
+  const result = await action.execute({ command: "sh", args: [] }, context);
+
+  assert.equal(action.microfrontendData().mode, "allowlist");
+  assert.equal(result.error.code, "COMMAND_NOT_ALLOWED");
+});
+
+test("explicit full mode runs any command and shells", async () => {
+  const action = new RunCLICommandCapability({ env, cwd: process.cwd(), mode: "full" });
   assert.equal(action.microfrontendData().mode, "full");
   const result = await action.execute({ command: "sh", args: ["-c", "echo $TELEGRAM_BOT_TOKEN-ok | tr a-z A-Z"] }, context);
   assert.equal(result.success, true);

@@ -1,19 +1,27 @@
 import type {
+  AssetLibrary,
+  AssetLibraryProvider,
   Capability,
   CapabilityExecutionContext,
   CapabilityManifest,
   CapabilityResult,
   Memory,
+  MemoryAssociation,
   MemoryEntry,
+  MemoryIndex,
   MemoryQuery,
 } from "@plaios/core/domain";
 import { randomUUID } from "node:crypto";
+import { createAssetLibrary } from "./asset-library.js";
+import { checkedScope, protectedRecord, type AssetScope } from "./asset-values.js";
 import { DefaultEntityExtractor } from "./entity-extractor.js";
 import { GraphNavigator } from "./graph-navigator.js";
 import { GraphRetriever } from "./graph-retriever.js";
 import { GraphStore } from "./graph-store.js";
+import { belongsTo, isRecord, validIdentity } from "./graph-values.js";
 import { GraphWriter } from "./graph-writer.js";
 import { HashEmbeddingProvider } from "./hash-embedding.js";
+import { unavailable } from "./image-files.js";
 import { toGraphNode, toMemoryEntry } from "./node-mapper.js";
 import {
   resolveGraphOptions,
@@ -21,6 +29,7 @@ import {
   type ResolvedGraphOptions,
 } from "./options.js";
 import type { GraphData } from "./graph-view-model.js";
+import type { StoredEdge } from "./internal-types.js";
 import type { GraphEdge, GraphNode, NodeType } from "./types.js";
 import { MEMORY_GRAPH_OPENUI } from "./openui.js";
 
@@ -65,6 +74,7 @@ Use canonical labels (full names as the user says them) so later writes hit the 
 After answering "who is X" / "what do you know about Y" from memory, add \`MemoryGraph("X")\` to the answer so the user can explore it; it needs no tool call.
 
 ## Limits and failures
+- A graph write needs an authenticated non-guest identity supplied by the host. Missing identity returns \`IDENTITY_REQUIRED\`.
 - 1-25 nodes, up to 50 edges, up to 25 attributes per node; edge weight 0-1. Violations return \`VALIDATION_ERROR\` with the reason: fix the input and retry.
 - \`GRAPH_WRITE_FAILED\` is retryable (storage error). Writes are idempotent for the same type and label.
 `;
@@ -172,7 +182,11 @@ const graphWriteManifest: CapabilityManifest = {
   ],
 };
 
-export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWriteOutput> {
+// A provider can return distinct Database views onto the same namespace in this process.
+const pendingWrites = new Map<string, Promise<void>>();
+const SNAPSHOT_NODE_LIMIT = 2_000;
+
+export class GraphMemory implements Memory, MemoryIndex, AssetLibraryProvider, Capability<GraphWriteInput, GraphWriteOutput> {
   readonly manifest = graphWriteManifest;
   private readonly config: ResolvedGraphOptions;
   private readonly navigator: GraphNavigator;
@@ -180,15 +194,24 @@ export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWri
   private readonly retriever: GraphRetriever;
   private readonly store: GraphStore;
   private readonly writer: GraphWriter;
+  private readonly namespace: string;
+  private readonly ownerId?: string;
+  private readonly collections = new Set<string>();
 
   constructor(options: GraphMemoryOptions) {
     this.config = resolveGraphOptions(options);
+    this.namespace = options.database.namespace;
+
+    if (validIdentity(options.ownerId)) this.ownerId = options.ownerId;
+
     const embedder = options.embeddingProvider ?? new HashEmbeddingProvider();
     const extractor = options.entityExtractor ?? new DefaultEntityExtractor();
     this.store = new GraphStore(
       options.database,
       options.vectorStore,
       this.config.maxEdgesPerNode,
+      options.cwd,
+      this.config.clock,
     );
     this.retriever = new GraphRetriever(this.store, embedder, this.config);
     this.writer = new GraphWriter(
@@ -196,7 +219,7 @@ export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWri
       this.retriever,
       embedder,
       extractor,
-      this.config.clock,
+      this.config,
     );
     this.navigator = new GraphNavigator(
       this.store,
@@ -207,63 +230,168 @@ export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWri
     this.ready = this.store.initialize();
   }
 
-  async remember(entry: MemoryEntry): Promise<void> {
-    await this.ready;
-    await this.writer.remember(entry);
+  // A deletion or another write must not reassign an ID between the scope check and its update.
+  private write<T>(operation: () => Promise<T>): Promise<T> {
+    const previous = pendingWrites.get(this.namespace) ?? Promise.resolve();
+    const result = previous.then(() => this.ready).then(operation);
+    const release = () => {
+      if (pendingWrites.get(this.namespace) === tail) pendingWrites.delete(this.namespace);
+    };
+    const tail = result.then(release, release);
+    pendingWrites.set(this.namespace, tail);
+
+    return result;
   }
 
-  async get(id: string): Promise<MemoryEntry | undefined> {
-    await this.ready;
-    const node = await this.store.node(id);
-    if (!node) return undefined;
+  openAssets(input: AssetScope): AssetLibrary {
+    const scope = checkedScope(input);
+    this.collections.add(JSON.stringify([scope.ownerId, scope.namespace]));
 
-    const now = this.config.clock();
-    const entry = toMemoryEntry(
-      { node, score: 1, depth: 0 },
-      this.retriever.weight(node, now),
-    );
-    await this.retriever.reinforce([node]);
-    return entry;
+    return createAssetLibrary(scope, this.store, this.writer, (operation) => this.write(operation));
+  }
+
+  remember(entry: MemoryEntry): Promise<void> {
+    const input = structuredClone(entry);
+
+    return this.write(() => {
+      if (this.collections.has(JSON.stringify([input.userId, input.metadata?.namespace])) ||
+          /^asset-[a-f0-9]{64}$/.test(input.id)) {
+        throw new Error("Memory id is unavailable");
+      }
+
+      return this.writer.remember(input);
+    });
+  }
+
+  get(id: string): Promise<MemoryEntry | undefined> {
+    return this.write(async () => {
+      const node = await this.store.node(id);
+
+      if (!node) return;
+
+      const entry = toMemoryEntry(
+        { node, score: 1, depth: 0 },
+        this.retriever.weight(node, this.config.clock()),
+      );
+      await this.retriever.recordAccess(node);
+
+      return entry;
+    });
   }
 
   async recall(query: MemoryQuery = {}): Promise<readonly MemoryEntry[]> {
+    const filter = structuredClone(query);
     await this.ready;
-    const ranked = await this.retriever.discover(query);
-    await this.retriever.reinforce(ranked.map(({ node }) => node));
+    const ranked = await this.retriever.discover(filter);
+
+    if (filter.reinforce !== false && ranked.length && this.config.accessBoost > 0) {
+      await this.write(() => this.retriever.reinforce(ranked.map(({ node }) => node)));
+    }
+
     const now = this.config.clock();
+
     return ranked.map((item) =>
       toMemoryEntry(item, this.retriever.weight(item.node, now)));
   }
 
-  async forget(id: string): Promise<boolean> {
-    await this.ready;
-    if (!await this.store.node(id)) return false;
-    return this.store.removeNode(id);
+  async reinforce(ids: readonly string[], userId: string): Promise<void> {
+    if (!validIdentity(userId) || !Array.isArray(ids) || !ids.every(validText)) {
+      throw new Error("Reinforcement requires an identified user and valid memory IDs");
+    }
+
+    const candidates = [...new Set(ids)].map((id) => ({ id, userId, sessionId: null }));
+
+    if (!candidates.length || !this.config.accessBoost) return;
+
+    await this.write(() => this.retriever.reinforce(candidates));
   }
 
-  async clear(query: MemoryQuery = {}): Promise<number> {
-    await this.ready;
-    if (Object.keys(query).length === 0) return this.store.clear();
+  async associate(edge: MemoryAssociation): Promise<void> {
+    const input = structuredClone(edge);
+
+    if (!isRecord(input) || Object.keys(input).some((key) =>
+      !["userId", "sourceId", "targetId", "type", "metadata"].includes(key))) {
+      throw new Error("Invalid memory association");
+    }
+
+    const { userId, sourceId, targetId, type, metadata } = input;
+
+    if ((metadata !== undefined && !isRecord(metadata)) || !validIdentity(userId, metadata)
+      || !validText(sourceId) || !validText(targetId) || sourceId === targetId || !validText(type)) {
+      throw new Error("Invalid memory association");
+    }
+
+    await this.write(() => this.writer.link({ sourceId, targetId, type: type.trim(), metadata }, userId));
+  }
+
+  forget(id: string): Promise<boolean> {
+    return this.write(() => this.removeMemory(id));
+  }
+
+  private async removeMemory(id: string, userId?: string): Promise<boolean> {
+    if (!validText(id)) return false;
+
+    const node = await this.store.node(id);
+
+    if (!node || (userId ? !belongsTo(node, userId) : protectedRecord(node))) return false;
+
+    const children = await this.store.chunks(node);
+    const ids = children.filter((child) => !userId || belongsTo(child, userId)).map((child) => child.id);
+
+    return await this.store.removeNodes([...ids, id]) > 0;
+  }
+
+  clear(query: MemoryQuery = {}): Promise<number> {
+    const filter = structuredClone(query);
+
+    return this.write(() => this.clearMatching(filter));
+  }
+
+  private async clearMatching(query: MemoryQuery, inspector = false): Promise<number> {
+    if (Object.keys(query).length === 0) {
+      const nodes = await this.store.nodes();
+
+      if (!nodes.some(protectedRecord)) return this.store.clear();
+
+      return this.store.removeNodes(nodes.filter((node) => !protectedRecord(node)).map((node) => node.id));
+    }
+
+    if (query.userId !== undefined && Object.keys(query).length === 1) {
+      if (!validIdentity(query.userId)) return 0;
+
+      // The recall budget must never silently truncate a request to erase an entire user's data.
+      const { userId } = query;
+      const nodes = await this.store.nodes({ userId });
+
+      const selected = nodes.filter((node) => belongsTo(node, userId) && (inspector || !protectedRecord(node)));
+
+      return this.store.removeNodes(selected.map((node) => node.id));
+    }
 
     const ranked = await this.retriever.discover(
       { ...query, limit: Number.MAX_SAFE_INTEGER },
       false,
     );
-    const roots = ranked.filter(({ depth }) => depth === 0);
-    const removed = await Promise.all(
-      roots.map(({ node }) => this.store.removeNode(node.id)),
-    );
-    return removed.filter(Boolean).length;
+    const roots = ranked.filter(({ depth, node }) => depth === 0 && !protectedRecord(node)).map(({ node }) => node);
+    const targets = new Set(roots.map(({ id }) => id));
+
+    for (const root of roots) {
+      for (const child of await this.store.chunks(root)) targets.add(child.id);
+    }
+
+    return this.store.removeNodes(targets);
   }
 
-  async upsertNode(input: GraphNode): Promise<GraphNode> {
-    await this.ready;
-    return this.writer.upsertNode(input);
+  upsertNode(input: GraphNode): Promise<GraphNode> {
+    const node = structuredClone(input);
+
+    return this.write(() => this.writer.upsertNode(node));
   }
 
-  async link(edge: GraphEdge): Promise<GraphEdge> {
-    await this.ready;
-    return this.writer.link(edge);
+  link(edge: GraphEdge): Promise<GraphEdge> {
+    const input = structuredClone(edge);
+
+    return this.write(() => this.writer.link(input));
   }
 
   async neighbors(
@@ -274,14 +402,19 @@ export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWri
     return this.navigator.neighbors(id, depth);
   }
 
-  async listNodes(query: { type?: NodeType; userId?: string } = {}): Promise<readonly GraphNode[]> {
+  async listNodes(query: { type?: NodeType; userId?: string; excludeType?: string } = {}): Promise<readonly GraphNode[]> {
+    const { type, userId, excludeType } = query;
+
+    if (userId !== undefined && !validIdentity(userId)) return [];
+
     await this.ready;
     const now = this.config.clock();
-    const nodes = await this.store.nodes();
+    const nodes = await this.store.nodes({ type, userId, excludeType });
+
     return nodes
       .filter((node) =>
-        (!query.type || node.type === query.type) &&
-        (!query.userId || node.userId === query.userId))
+        (!type || node.type === type) && node.type !== excludeType &&
+        (userId === undefined || belongsTo(node, userId)))
       .map((node) => toGraphNode(node, this.retriever.weight(node, now)));
   }
 
@@ -292,42 +425,72 @@ export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWri
     if (context.signal?.aborted) {
       return graphWriteFailure("GRAPH_WRITE_ABORTED", "Graph memory write was aborted", true);
     }
+
+    const { userId, sessionId, metadata: origin, signal } = context;
+    if (!validIdentity(userId, origin)) {
+      return graphWriteFailure("IDENTITY_REQUIRED", "Graph writes require an identified, non-guest user");
+    }
+
+    if (!isRecord(input) || Object.keys(input).some((key) => key !== "nodes" && key !== "edges")) {
+      return graphWriteFailure("VALIDATION_ERROR", "Expected only nodes and edges");
+    }
+
     if (!Array.isArray(input?.nodes) || input.nodes.length === 0 || input.nodes.length > 25) {
       return graphWriteFailure("VALIDATION_ERROR", "Input 'nodes' must contain between 1 and 25 nodes");
     }
+
     if (!Array.isArray(input.edges) || input.edges.length > 50) {
       return graphWriteFailure("VALIDATION_ERROR", "Input 'edges' must contain at most 50 relationships");
     }
 
     const refs = new Set<string>();
     for (const node of input.nodes) {
-      const ref = node.ref?.trim();
-      const type = node.type?.trim();
-      const label = node.label?.trim();
-      if (!ref || !type || !label) {
+      if (!isRecord(node) || "id" in node || "userId" in node || "sessionId" in node) {
+        return graphWriteFailure("VALIDATION_ERROR", "Nodes may only be identified by ref, type and label");
+      }
+
+      if ("images" in node && node.images !== null) {
+        return graphWriteFailure("VALIDATION_ERROR", "Attach images through the owner's graph inspector");
+      }
+
+      if (!validText(node.ref) || !validText(node.type) || !validText(node.label)) {
         return graphWriteFailure("VALIDATION_ERROR", "Every node requires a non-empty ref, type, and label");
       }
+
+      const ref = node.ref.trim();
       if (refs.has(ref)) {
         return graphWriteFailure("VALIDATION_ERROR", `Duplicate node ref: ${ref}`);
       }
+
       refs.add(ref);
-      if (!Array.isArray(node.attributes) || node.attributes.length > 25 || node.attributes.some(({ key, value }) => !key?.trim() || typeof value !== "string")) {
+
+      if (!Array.isArray(node.attributes) || node.attributes.length > 25 ||
+        node.attributes.some((attribute) => !isRecord(attribute) || !validText(attribute.key) || typeof attribute.value !== "string")) {
         return graphWriteFailure("VALIDATION_ERROR", `Node '${ref}' attributes must contain at most 25 non-empty string key/value pairs`);
       }
+
       if (node.factDate !== null && !validDate(node.factDate)) {
         return graphWriteFailure("VALIDATION_ERROR", `Node '${ref}' factDate must be a valid ISO-8601 date or null`);
       }
+
       if (node.weight !== null && (!Number.isFinite(node.weight) || node.weight < 0)) {
         return graphWriteFailure("VALIDATION_ERROR", `Node '${ref}' weight must be a non-negative number or null`);
       }
     }
+
     for (const edge of input.edges) {
+      if (!isRecord(edge) || "id" in edge || "sourceId" in edge || "targetId" in edge) {
+        return graphWriteFailure("VALIDATION_ERROR", "Relationships must identify nodes by ref");
+      }
+
       if (!refs.has(edge.sourceRef) || !refs.has(edge.targetRef)) {
         return graphWriteFailure("VALIDATION_ERROR", `Relationship endpoints must reference nodes in this call: ${edge.sourceRef} -> ${edge.targetRef}`);
       }
-      if (!edge.type?.trim()) {
+
+      if (!validText(edge.type)) {
         return graphWriteFailure("VALIDATION_ERROR", "Every relationship requires a non-empty type");
       }
+
       if (edge.weight !== null && (!Number.isFinite(edge.weight) || edge.weight < 0 || edge.weight > 1)) {
         return graphWriteFailure("VALIDATION_ERROR", `Relationship weight must be between 0 and 1 or null: ${edge.sourceRef} -> ${edge.targetRef}`);
       }
@@ -335,23 +498,29 @@ export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWri
 
     const metadata = {
       namespace: "user-memory",
-      sourceChannel: context.metadata?.channel,
-      sourceMessageId: context.metadata?.inputMessageId,
+      sourceChannel: origin?.channel,
+      sourceMessageId: origin?.inputMessageId,
     };
-    try {
+    const request = structuredClone(input);
+
+    return this.write(async () => {
+      if (signal?.aborted) {
+        return graphWriteFailure("GRAPH_WRITE_ABORTED", "Graph memory write was aborted", true);
+      }
+
       const nodes: GraphWriteOutput["nodes"] = [];
       const ids = new Map<string, string>();
-      for (const inputNode of input.nodes) {
+      for (const inputNode of request.nodes) {
         const ref = inputNode.ref.trim();
-        const node = await this.upsertNode({
+        const node = await this.writer.upsertNode({
           id: "",
           type: inputNode.type.trim(),
           label: inputNode.label.trim(),
           data: Object.fromEntries(inputNode.attributes.map(({ key, value }) => [key.trim(), value])),
           ...(inputNode.weight === null ? {} : { weight: inputNode.weight }),
           ...(inputNode.factDate === null ? {} : { factDate: new Date(inputNode.factDate) }),
-          ...(context.userId ? { userId: context.userId } : {}),
-          ...(context.sessionId ? { sessionId: context.sessionId } : {}),
+          userId,
+          sessionId,
           kind: "semantic",
           metadata,
         });
@@ -360,8 +529,8 @@ export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWri
       }
 
       const edges: GraphWriteOutput["edges"] = [];
-      for (const inputEdge of input.edges) {
-        const edge = await this.link({
+      for (const inputEdge of request.edges) {
+        const edge = await this.writer.link({
           sourceId: ids.get(inputEdge.sourceRef)!,
           targetId: ids.get(inputEdge.targetRef)!,
           type: inputEdge.type.trim(),
@@ -370,14 +539,9 @@ export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWri
         });
         edges.push({ id: edge.id, sourceId: edge.sourceId, targetId: edge.targetId, type: edge.type });
       }
-      return { success: true, data: { nodes, edges } };
-    } catch (error) {
-      return graphWriteFailure(
-        "GRAPH_WRITE_FAILED",
-        error instanceof Error ? error.message : "Graph memory write failed",
-        true,
-      );
-    }
+
+      return { success: true as const, data: { nodes, edges } };
+    }).catch(() => graphWriteFailure("GRAPH_WRITE_FAILED", "Graph memory write failed", true));
   }
 
   uiComponents() {
@@ -389,47 +553,85 @@ export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWri
   }
 
   async microfrontendData(): Promise<GraphData> {
-    const snapshot = await this.graphSnapshot();
+    const userId = this.ownerId;
+
+    if (!userId) {
+      return {
+        available: false,
+        nodes: [],
+        edges: [],
+        totalNodes: 0,
+        totalEdges: 0,
+        nodeLimit: SNAPSHOT_NODE_LIMIT,
+      };
+    }
+
+    const refresh = () => this.write(() => this.graphSnapshot(userId));
+    const images = this.store.images;
+    const imageRequest = <T>(operation: () => Promise<T>) => this.write(operation).catch(unavailable);
+
     return {
-      ...snapshot,
+      ...await refresh(),
+      queries: {
+        images: (nodeId) => imageRequest(() => images.list(nodeId, userId)),
+        image: (id) => imageRequest(() => images.read(id, userId)),
+      },
       actions: {
-        refresh: () => this.graphSnapshot(),
+        refresh,
+        addImage: (input) => {
+          const request = structuredClone(input);
+
+          return imageRequest(() => images.add(request, userId));
+        },
+        updateImage: (input) => {
+          const request = structuredClone(input);
+
+          return imageRequest(() => images.update(request, userId));
+        },
+        removeImage: (id) => imageRequest(() => images.remove(id, userId)),
         forget: async (id) => {
-          await this.forget(id);
-          return this.graphSnapshot();
+          const removed = await this.write(() => this.removeMemory(id, userId));
+
+          if (!removed) {
+            throw new Error("Memory unavailable");
+          }
+
+          return refresh();
         },
-        clear: async () => {
-          await this.clear();
-          return this.graphSnapshot();
+        clear: async (...args: unknown[]) => {
+          if (args.length) {
+            throw new Error("Clear does not accept a user selection");
+          }
+
+          await this.write(() => this.clearMatching({ userId }, true));
+
+          return refresh();
         },
-        remember: async ({ content, userId }) => {
-          const normalized = content.trim();
-          if (!normalized) throw new Error("Memory content is required");
+        remember: async (input) => {
+          if (!isRecord(input) || !validText(input.content) || Object.keys(input).some((key) => key !== "content")) {
+            throw new Error("Supply only memory content");
+          }
+
           await this.remember({
             id: `memory-${randomUUID()}`,
             kind: "semantic",
-            content: normalized,
+            content: input.content.trim(),
             createdAt: this.config.clock(),
-            ...(userId?.trim() ? { userId: userId.trim() } : {}),
+            userId,
           });
-          return this.graphSnapshot();
+
+          return refresh();
         },
       },
     };
   }
 
-  private async graphSnapshot(): Promise<GraphData> {
-    await this.ready;
-    const [storedNodes, storedEdges] = await Promise.all([
-      this.store.nodes(),
-      this.store.edges(),
-    ]);
-    const nodeLimit = 2_000;
+  private async graphSnapshot(userId: string): Promise<GraphData> {
+    const storedNodes = (await this.store.nodes({ userId })).filter((node) => belongsTo(node, userId));
     const now = this.config.clock();
     const nodes = storedNodes
-      .slice()
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())
-      .slice(0, nodeLimit)
+      .slice(0, SNAPSHOT_NODE_LIMIT)
       .map((node) => ({
         id: node.id,
         type: node.type,
@@ -446,9 +648,23 @@ export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWri
           ? new Date(node.entry.factDate).toISOString()
           : undefined,
       }));
+    const owned = new Set(storedNodes.map(({ id }) => id));
     const visible = new Set(nodes.map(({ id }) => id));
-    const edges = storedEdges
-      .filter(({ sourceId, targetId }) => visible.has(sourceId) && visible.has(targetId))
+    const links: StoredEdge[] = [];
+    let totalEdges = 0;
+
+    // Legacy edges have no owner column. Check both endpoints before even counting a relationship.
+    for (const sourceId of owned) {
+      for (const edge of await this.store.outgoing(sourceId)) {
+        if (edge.sourceId !== sourceId || !owned.has(edge.targetId) || !validIdentity(userId, edge.metadata)) continue;
+
+        totalEdges++;
+
+        if (visible.has(sourceId) && visible.has(edge.targetId)) links.push(edge);
+      }
+    }
+
+    const edges = links
       .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime())
       .slice(0, 5_000)
       .map(({ id, sourceId, targetId, type, weight }) => ({ id, sourceId, targetId, type, weight }));
@@ -457,10 +673,14 @@ export class GraphMemory implements Memory, Capability<GraphWriteInput, GraphWri
       edges,
       available: true,
       totalNodes: storedNodes.length,
-      totalEdges: storedEdges.length,
-      nodeLimit,
+      totalEdges,
+      nodeLimit: SNAPSHOT_NODE_LIMIT,
     };
   }
+}
+
+function validText(value: unknown): value is string {
+  return typeof value === "string" && Boolean(value.trim()) && !value.includes("\0");
 }
 
 function validDate(value: string): boolean {

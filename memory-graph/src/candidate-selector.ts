@@ -1,12 +1,17 @@
 import type { MemoryQuery } from "@plaios/core/domain";
 import {
+  belongsTo,
   cosine,
-  hybridLexicalScores,
+  lexicalScore,
+  matchTerms,
+  searchTerms,
   searchableText,
+  termWeights,
 } from "./graph-values.js";
 import type { RankedNode, StoredNode } from "./internal-types.js";
 import type { ResolvedGraphOptions } from "./options.js";
 import { GraphStore } from "./graph-store.js";
+import { isChunkedParent } from "./memory-chunker.js";
 
 interface VectorCandidates {
   nodes: readonly StoredNode[];
@@ -56,20 +61,33 @@ export class CandidateSelector {
   ): Promise<RankedNode[]> {
     const candidates = await this.vectorCandidates(vector, query, limit);
     const now = this.options.clock();
-    const scored = candidates.nodes
-      .filter((node) => this.matches(node, query, now))
-      .map((node) => this.score(node, text, vector, candidates.scores, now))
-      .filter(({ exact, lexical, vectorScore }) =>
-        exact > 0 || lexical > 0 ||
-        vectorScore >= this.options.minimumVectorSimilarity);
+    const terms = searchTerms(text);
+    const matching = candidates.nodes.filter((node) => this.matches(node, query, now));
+    const matches = matching.map((node) => matchTerms(
+      terms,
+      searchableText(node.type, node.entry ? "" : node.label, node.data),
+      JSON.stringify(node.metadata),
+    ));
+    const weights = termWeights(matches);
+    const scored = matching.map((node, index) => ({
+      node,
+      exact: matches[index]!.exact,
+      lexical: lexicalScore(matches[index]!, weights),
+      vectorScore: candidates.scores.get(node.id) ?? cosine(vector, node.embedding),
+      importance: weightScore(this.weight(node, now)),
+    }));
 
-    return fuseHybridChannels(scored, this.options.minimumVectorSimilarity)
+    return fuseHybridChannels(scored, this.options.minimumVectorSimilarity, this.options.vectorChannelWeight)
       .slice(0, Math.max(this.options.seedLimit, limit))
       .map(({ node, score }) => ({ node, score, depth: 0 }));
   }
 
   matches(node: StoredNode, query: MemoryQuery, now: Date): boolean {
-    if (query.userId !== undefined && node.userId !== query.userId) return false;
+    if (query.userId !== undefined && !belongsTo(node, query.userId)) return false;
+
+    // A text search ranks the scene-sized chunks of a long memory, not its whole text.
+    if (query.text?.trim() && isChunkedParent(node)) return false;
+
     if (query.sessionId !== undefined && node.sessionId !== query.sessionId) {
       return false;
     }
@@ -84,22 +102,6 @@ export class CandidateSelector {
     return Object.entries(query.metadata).every(
       ([key, value]) => metadata?.[key] === value,
     );
-  }
-
-  private score(
-    node: StoredNode,
-    text: string,
-    vector: readonly number[],
-    vectorScores: ReadonlyMap<string, number>,
-    now: Date,
-  ) {
-    const vectorScore = vectorScores.get(node.id) ?? cosine(vector, node.embedding);
-    const { exact, lexical } = hybridLexicalScores(
-      text,
-      searchableText(node.type, node.label, node.data, node.metadata),
-    );
-    const importance = weightScore(this.weight(node, now));
-    return { node, vectorScore, lexical, exact, importance };
   }
 
   private async vectorCandidates(
@@ -121,10 +123,12 @@ export class CandidateSelector {
         scores: new Map(),
       };
     }
-    const nodes = await Promise.all(matches.map(({ id }) => this.store.node(id)));
+    const scores = new Map(matches.slice(0, vectorLimit).map(({ id, score }) => [id, score]));
+    const nodes = await Promise.all([...scores.keys()].map((id) => this.store.node(id)));
+
     return {
       nodes: nodes.filter((node): node is StoredNode => node !== undefined),
-      scores: new Map(matches.map((match) => [match.id, match.score])),
+      scores,
     };
   }
 }
@@ -133,10 +137,14 @@ export class CandidateSelector {
  * AURA-style deterministic fusion: exact, lexical, and vector searches rank
  * independently, then reciprocal-rank fusion rewards nodes found by multiple
  * channels. This prevents a noisy hash-vector match from hiding an exact name.
+ * Each vote is scaled by its score relative to the channel's best, so matching
+ * two of three terms outweighs matching one, and importance only breaks ties: repeated recalls
+ * inflate the weight of old memories and must not outrank better matches.
  */
 function fuseHybridChannels(
   candidates: readonly HybridCandidate[],
   minimumVectorSimilarity: number,
+  vectorWeight: number,
 ): Array<{ node: StoredNode; score: number }> {
   const scores = new Map<string, number>();
   const hits = new Map<string, number>();
@@ -145,9 +153,9 @@ function fuseHybridChannels(
   addChannel(candidates.filter(({ exact }) => exact > 0), ({ exact }) => exact, 1.4);
   addChannel(candidates.filter(({ lexical }) => lexical > 0), ({ lexical }) => lexical, 1);
   addChannel(
-    candidates.filter(({ vectorScore }) => vectorScore >= minimumVectorSimilarity),
+    candidates.filter(({ vectorScore }) => vectorScore > 0 && vectorScore >= minimumVectorSimilarity),
     ({ vectorScore }) => vectorScore,
-    1,
+    vectorWeight,
   );
 
   return [...scores.entries()]
@@ -156,7 +164,7 @@ function fuseHybridChannels(
       const hitBoost = 1 + Math.min((hits.get(id) ?? 1) - 1, 4) * 0.05;
       return {
         node: candidate.node,
-        score: fused * hitBoost + candidate.importance * 0.001,
+        score: fused * hitBoost + candidate.importance * IMPORTANCE_TIE_BREAK,
       };
     })
     .sort((left, right) => right.score - left.score
@@ -167,14 +175,21 @@ function fuseHybridChannels(
     value: (candidate: HybridCandidate) => number,
     weight: number,
   ): void {
+    if (!weight || !channel.length) return;
+
     const ranked = [...channel].sort((left, right) => value(right) - value(left));
+    const best = value(ranked[0]!);
+
     ranked.forEach((candidate, index) => {
       const id = candidate.node.id;
-      scores.set(id, (scores.get(id) ?? 0) + weight / (60 + index + 1));
+      const relative = value(candidate) / best;
+      scores.set(id, (scores.get(id) ?? 0) + weight * relative / (60 + index + 1));
       hits.set(id, (hits.get(id) ?? 0) + 1);
     });
   }
 }
+
+const IMPORTANCE_TIE_BREAK = 0.0001;
 
 function weightScore(weight: number): number {
   return weight / (1 + weight);

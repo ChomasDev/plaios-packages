@@ -1,0 +1,49 @@
+@import "@plaios/microfrontend/styles.css";
+
+@source ".";
+
+.night-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  max-width: 62rem;
+}
+
+.night-review-toolbar, .night-review-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+
+.night-review-toolbar { justify-content: space-between; }
+
+.night-evidence, .night-proposal {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+  line-height: 1.6;
+}
+
+.night-source {
+  display: flex;
+  align-items: baseline;
+  gap: .75rem;
+  border-top: 1px solid var(--border);
+  padding-block: .6rem;
+}
+
+.night-source input { accent-color: var(--primary); }
+.night-source label { cursor: pointer; }
+
+.night-source time {
+  display: block;
+  font-size: .75rem;
+  color: var(--muted-foreground);
+}
+
+.night-proposal {
+  padding: .875rem 1rem;
+  border-inline-start: 2px solid var(--primary);
+  background: var(--muted);
+}

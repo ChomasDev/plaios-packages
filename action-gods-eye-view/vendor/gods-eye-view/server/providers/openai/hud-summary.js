@@ -25,7 +25,11 @@ function toFiveWordHudSummary(value) {
     .join(' ');
 }
 
-async function handleHudSummary(req, res) {
+async function handleHudSummary(
+  req,
+  res,
+  resolveApiKey = () => process.env.OPENAI_API_KEY,
+) {
   if (req.method !== 'POST') {
     res.statusCode = 405;
     res.setHeader('Content-Type', 'application/json');
@@ -33,7 +37,7 @@ async function handleHudSummary(req, res) {
     return;
   }
 
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = resolveApiKey();
   const keyless = keylessHudSummaryResponse(apiKey);
   if (keyless) {
     res.statusCode = keyless.statusCode;

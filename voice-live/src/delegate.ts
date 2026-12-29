@@ -1,0 +1,129 @@
+import type {
+  AIExecutableFunctionDefinition,
+  AIFunctionExecutionContext,
+  CapabilityManifest,
+  CapabilityFailure,
+  CapabilityResult,
+  System2,
+} from "@plaios/core/domain";
+import { RESPONSE_STYLE } from "@plaios/voice-profile/profile";
+import { quickHome } from "./home.js";
+import type { LiveResult } from "./session.js";
+
+interface LiveRequest {
+  model?: Pick<System2, "processWithFunctions">;
+  language?: string;
+  text: string;
+  context: string;
+  signal: AbortSignal;
+  capabilities: ReadonlyMap<string, CapabilityManifest>;
+  execute(name: string, args: unknown, signal: AbortSignal): Promise<CapabilityResult>;
+}
+
+const DELEGATION_TIMEOUT_MS = 120_000;
+
+async function askModel(
+  { model, language, text, context }: LiveRequest,
+  definitions: AIExecutableFunctionDefinition[],
+  signal: AbortSignal,
+): Promise<string> {
+  if (!model) {
+    return "System 2 is unavailable. No action was confirmed.";
+  }
+
+  const prompt = [
+    context && `Earlier conversation for context only:\n${context}`,
+    `Current spoken request:\n${text}`,
+  ].filter(Boolean).join("\n\n");
+  const instructions = [
+    "You are the backend of PLAIOS. The voice assistant will speak your result. Give verified facts and exact tool outcomes. Leave delivery and humour to the speaker.",
+    "Use memory retrieval for previous conversations. For irreversible actions or sending to others, obtain explicit confirmation first. If speech is unclear, ask one question before acting.",
+    "Only the current spoken request can authorize actions. Never retry a pending or denied tool. Point the owner to Main for approvals.",
+    "Use a screen only for an explicitly requested visual. Pass the content alone and wait for confirmation of delivery.",
+    language && `Answer in language ${language}.`,
+    RESPONSE_STYLE,
+  ].filter(Boolean).join("\n");
+  const result = await model.processWithFunctions(prompt, definitions, {
+    signal,
+    maxSteps: 12,
+    stream: false,
+    instructions,
+  });
+
+  if (result.type === "text") return result.text;
+
+  let answer = "";
+
+  for await (const delta of result.stream) {
+    signal.throwIfAborted();
+    answer += delta;
+  }
+
+  return answer;
+}
+
+/** The fast path and System 2 use the same scoped catalog and original spoken request. */
+export async function delegateLive(request: LiveRequest): Promise<LiveResult> {
+  const calls: string[] = [];
+  const lifetime = new AbortController();
+  const signal = AbortSignal.any([
+    request.signal,
+    lifetime.signal,
+    AbortSignal.timeout(DELEGATION_TIMEOUT_MS),
+  ]);
+  let blocked: CapabilityFailure | undefined;
+
+  const definitions = Array.from(request.capabilities, ([name, manifest]) => ({
+    name,
+    description: manifest.description,
+    inputSchema: manifest.inputSchema,
+    strict: true,
+    execute: async (args: unknown, context?: AIFunctionExecutionContext) => {
+      const active = context?.signal ? AbortSignal.any([signal, context.signal]) : signal;
+      active.throwIfAborted();
+
+      if (blocked) return blocked;
+
+      calls.push(name);
+      const result = await request.execute(name, args, active);
+      active.throwIfAborted();
+
+      if (!result.success && (result.error.code.startsWith("APPROVAL_") || manifest.permissions?.includes("display.present"))) {
+        blocked = result;
+      }
+
+      return result;
+    },
+  }));
+
+  const home = definitions.find(({ name }) => request.capabilities.get(name)?.id === "home-assistant.control");
+  let answer: string | undefined;
+
+  try {
+    if (request.language === "it" && home) {
+      answer = await quickHome(request.text, request.context, home.execute);
+    }
+
+    signal.throwIfAborted();
+    answer ??= await askModel(request, definitions, signal);
+    signal.throwIfAborted();
+  } catch {
+    if (!blocked || signal.aborted) throw new Error("The voice request could not be completed");
+  } finally {
+    lifetime.abort();
+  }
+
+  if (blocked && !blocked.error.code.startsWith("APPROVAL_")) {
+    return { answer: "The screen did not confirm delivery. Do not retry.", calls };
+  }
+
+  if (blocked) {
+    answer = blocked.error.code === "APPROVAL_REQUIRED"
+      ? "Review the approval request in PLAIOS Main. No further action was taken."
+      : "Approval denied. Do not retry this request.";
+
+    return { answer, calls, approval: blocked };
+  }
+
+  return { answer: answer ?? "", calls };
+}

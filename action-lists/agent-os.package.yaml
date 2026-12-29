@@ -1,0 +1,23 @@
+schemaVersion: 1
+id: lists
+name: Personal lists
+version: 0.1.1
+description: Personal shopping lists, to-dos and ideas saved across conversations
+interfaces:
+  - id: lists.action
+    kind: action
+    name: ListsCapability
+    className: ListsCapability
+    description: Keep named checklists for each user in the configured database
+    required: [database]
+    config:
+      - key: maxLists
+        type: number
+        default: 30
+        description: Maximum lists per user (1–100)
+      - key: maxItemsPerList
+        type: number
+        default: 100
+        description: Maximum items per list, including completed items (1–200)
+    startup: { when: always }
+    web: { entry: ./web/action, export: default, styles: ./web/styles.css }

@@ -1,0 +1,69 @@
+@import "@plaios/microfrontend/styles.css";
+
+@source ".";
+
+.mission-control {
+  container: mission / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mission-columns {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+}
+
+.mission-control form {
+  container: mission-form / inline-size;
+}
+
+.mission-control :is(input, select, textarea, progress, button) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mission-control button {
+  height: auto;
+  min-height: 2.25rem;
+  white-space: normal;
+}
+
+.mission-control progress {
+  appearance: none;
+  overflow: hidden;
+  border: none;
+  border-radius: 999px;
+  color: var(--color-emerald-600);
+  background-color: var(--muted);
+}
+
+.mission-control progress::-webkit-progress-bar { background-color: var(--muted); }
+.mission-control progress::-webkit-progress-value { background-color: currentColor; }
+.mission-control progress::-moz-progress-bar { background-color: currentColor; }
+
+.mission-control summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
+@container mission (min-width: 55rem) {
+  .mission-columns { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+}
+
+@container mission-form (min-width: 23rem) {
+  .mission-values { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container mission (max-width: 28rem) {
+  .mission-control :is(button, input:not([type="checkbox"]), select) {
+    min-height: 2.75rem;
+  }
+
+  .mission-control :is(input:not([type="checkbox"]), select, textarea) {
+    font-size: 1rem;
+  }
+
+  .mission-control summary { padding-block: .4rem; }
+}

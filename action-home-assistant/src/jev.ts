@@ -82,11 +82,11 @@ Takes the user's smart-home request in natural language and executes it on Home 
 Pass the user's words as-is, not a rewritten command.
 
 ## Result
-\`summary\` is the reply to relay. In the web chat it is already an OpenUI answer with a \`HomeDevices\` card for the touched entities: output it unchanged. \`action: "none"\` means the text was not a home command.
+\`summary\` is the reply to relay. In the web chat it already includes live device cards. For “Quali luci sono accese?” the tool reads current states directly and reports unavailable lights separately.
 
 ## Limits and failures
 - Call timeout 20s; only entities in the configured domain allowlist are matched.
-- When no entity matches clearly, nothing is changed and \`summary\` says so or asks which device: relay it.
+- On \`NO_DEVICE_MATCH\` or \`NOT_A_HOME_COMMAND\`, use the conversation to resolve the target or ask the user.
 - \`JEV_REQUEST_FAILED\` (retryable) when neither System 1 nor System 2 answered; Home Assistant errors are the same as \`control_home_assistant\`.
 - No confirmation step: locks, gates and covers act immediately.
 `;
@@ -134,6 +134,7 @@ const manifest: CapabilityManifest = {
   permissions: ["network.http", "home-assistant.control"],
   tags: [
     "direct",
+    "direct-read",
     "home-assistant",
     "smart-home",
     "lights",
@@ -178,6 +179,10 @@ export class HomeAssistantJevCapability
     return DOCS;
   }
 
+  canHandleReadOnly(text: string): boolean {
+    return lightStateRequest(text) !== undefined;
+  }
+
   microfrontendData() {
     return this.control.microfrontendData();
   }
@@ -197,6 +202,11 @@ export class HomeAssistantJevCapability
   ): Promise<CapabilityResult<HomeAssistantJevOutput>> {
     const text = input.text?.trim() ?? "";
     if (!text) return failure("VALIDATION_ERROR", "A natural-language home command is required");
+
+    const read = lightStateRequest(text);
+
+    if (read) return this.executeOne(text, [], context, read);
+
     const history = compactTurns(input.history, 8);
 
     // "apri il cancello e spegni la tv": Jev picks one action per request, so a first
@@ -231,7 +241,9 @@ export class HomeAssistantJevCapability
   // text is cut at the best-scoring gaps. Falls back to the verb rule if Jev fails.
   private async splitWithJev(text: string, context: CapabilityExecutionContext): Promise<string[]> {
     const words = text.split(/\s+/).filter(Boolean);
-    if (words.length < 4) return [text];
+
+    if (words.length < 4 || isSingleCommand(text, words)) return [text];
+
     if (words.length > MAX_SPLIT_WORDS) return splitCommands(text);
 
     let answers: SystemAnswers;
@@ -306,6 +318,7 @@ export class HomeAssistantJevCapability
     text: string,
     history: Array<{ role: string; content: string }>,
     context: CapabilityExecutionContext,
+    read?: LightStateRequest,
   ): Promise<CapabilityResult<HomeAssistantJevOutput>> {
     const historyText = formatHistory(history);
 
@@ -316,8 +329,13 @@ export class HomeAssistantJevCapability
     if (!states.success) {
       return failure(states.error.code, states.error.message, states.error.retryable);
     }
+
+    if (read) return reportLightStates(states.data.entities, read);
+
     // Jev scores every candidate entity; cameras and sensors can never be the target of a command.
-    const entities = states.data.entities.filter((entity) => CONTROLLABLE_DOMAINS.has(entity.domain));
+    const entities = states.data.entities.filter(
+      (entity) => CONTROLLABLE_DOMAINS.has(entity.domain) && (!LIGHTS_ONLY.test(text) || LIGHT_DOMAINS.has(entity.domain)),
+    );
     if (entities.length === 0) {
       return success("none", [], "I couldn't find any Home Assistant devices.");
     }
@@ -345,7 +363,7 @@ export class HomeAssistantJevCapability
             entities.map((entity) => [
               entityQuestionId(entity.entityId),
               noul(
-                `Does \`text\`, or the recent conversation in \`history\`${historyText ? ` (${historyText})` : ""}, target the ${entity.domain} named "${entity.name}" (\`${entity.entityId}\`, currently ${entity.state})?`,
+                `Does \`text\`, or the recent conversation in \`history\`, target the ${entity.domain} named "${entity.name}" (\`${entity.entityId}\`, currently ${entity.state})?`,
               ),
             ]),
           ),
@@ -366,10 +384,11 @@ export class HomeAssistantJevCapability
         .filter(({ score }) => score >= ENTITY_THRESHOLD),
     );
 
+    // Failures, not answers: a direct (bypassModel) run then falls back to the generative
+    // model, which sees the whole conversation and can resolve "spegnile" or ask back.
     if (action === "none") {
-      return success(
-        "none",
-        [],
+      return failure(
+        "NOT_A_HOME_COMMAND",
         italian
           ? "Non mi sembra un comando per la casa. Puoi dirmi cosa vuoi accendere, spegnere o cambiare?"
           : "That doesn't look like a home-control command.",
@@ -382,9 +401,8 @@ export class HomeAssistantJevCapability
     }
 
     if (selected.length === 0) {
-      return success(
-        action,
-        [],
+      return failure(
+        "NO_DEVICE_MATCH",
         italian
           ? "Non ho capito a quale dispositivo ti riferisci. Puoi dirmi la stanza o il nome della luce?"
           : "I couldn't match that request to a device. Can you name the room or the light?",
@@ -448,6 +466,56 @@ export class HomeAssistantJevCapability
   }
 }
 
+// "spegni le luci in ufficio" must never reach the office TV, whatever Jev scores it:
+// a request about lights that names no media device only sees light-like entities.
+const LIGHTS_ONLY =
+  /^(?!.*\b(?:tv|televisor\w*|televisione|tele|stereo|casse|musica|volume)\b).*\b(?:luc[ei]|lampad\w*|faretti|led|lights?|lamps?)\b/i;
+const LIGHT_DOMAINS = new Set(["light", "switch", "input_boolean"]);
+
+interface LightStateRequest {
+  italian: boolean;
+  state?: "on" | "off";
+}
+
+// Keep this grammar closed. A location, another command or an unknown qualifier needs routing.
+function lightStateRequest(text: string): LightStateRequest | undefined {
+  const phrase = text.trim().toLowerCase().replace(/[?!.]$/, "");
+
+  if (phrase === "stato delle luci") return { italian: true };
+
+  if (phrase === "light status") return { italian: false };
+
+  const italian = phrase.match(/^(?:quali luci sono|ci sono luci) (accese|spente)$/);
+
+  if (italian) return { italian: true, state: italian[1] === "accese" ? "on" : "off" };
+
+  const english = phrase.match(/^(?:which lights are|are any lights) (on|off)$/);
+
+  if (english) return { italian: false, state: english[1] === "on" ? "on" : "off" };
+}
+
+function reportLightStates(entities: HomeAssistantEntity[], request: LightStateRequest) {
+  const { italian, state } = request;
+  const lights = entities.filter((entity) =>
+    entity.domain === "light"
+    || (LIGHT_DOMAINS.has(entity.domain) && (entity.deviceClass === "light" || LIGHTS_ONLY.test(entity.name))),
+  );
+
+  if (!lights.length) {
+    return success("get_states", [], italian ? "Non trovo luci configurate." : "No lights configured.");
+  }
+
+  const matching = state ? lights.filter((entity) => entity.state === state) : lights;
+  const empty = italian
+    ? `Non risultano luci ${state === "on" ? "accese" : "spente"}.`
+    : `No lights are reporting as ${state}.`;
+  const status = matching.length ? formatStatus(matching, italian) : empty;
+  const offline = state && lights.some((entity) => !entity.available);
+  const note = italian ? " Alcune luci non sono disponibili." : " Some lights are unavailable.";
+
+  return success("get_states", matching, status + (offline ? note : ""));
+}
+
 const MAX_SPLIT_WORDS = 40;
 const MIN_COMMAND_WORDS = 2;
 const COMMAND_COUNTS = {
@@ -473,6 +541,14 @@ function trimConnectors(command: string): string {
 // Fallback when the splitter Jev is unavailable.
 const COMMAND_VERB =
   /^(accendi|spegni|apri|chiudi|attiva|disattiva|inserisci|disinserisci|metti|togli|imposta|alza|abbassa|aumenta|diminuisci|avvia|ferma|blocca|sblocca|mostra|fammi|turn|switch|open|close|set|start|stop|lock|unlock|activate|show|mute|unmute|play|pause)\b/i;
+
+function isSingleCommand(text: string, words: string[]): boolean {
+  if (!COMMAND_VERB.test(text)) return false;
+
+  if (/[,;:.!?\n]|\b(e|ed|anche|poi|quindi|dopo|and|then|also)\b/i.test(text)) return false;
+
+  return !words.slice(1).some((word) => COMMAND_VERB.test(word));
+}
 
 // Splits "apri il cancello e spegni la tv" into separate commands. A piece only
 // becomes its own command when it starts with a verb, so "accendi la luce e il led"
@@ -546,8 +622,10 @@ function numericValue(text: string, action: HomeAssistantAction): number | null 
   return Number.isFinite(value) ? value : null;
 }
 
+// Verb stems catch clitic forms such as "spegnile" or "accendila"; articles and common
+// words catch the rest of an Italian request.
 function isItalian(text: string): boolean {
-  return /\b(accendi|spegni|spegnere|imposta|metti|apri|chiudi|togli|mostra|fammi|vedere|inserisci|protocollo|antifurto|allarme|tutte|tutti|luci|luce|ufficio|cucina|salotto|telecamere|televisione|cancello|bianche|bianca|verdi|rosso|giallo)\b/i.test(
+  return /\b(?:spegn|accend|impost|mett|apr|chiud|togl|mostr|famm|inser|disinser|alz|abbass|aument|diminu|attiv|disattiv)\p{L}*|\b(?:protocollo|antifurto|allarme|tutt[eio]|luc[ei]|ufficio|cucina|salotto|camera|telecamere|televisione|cancello|bianc[ahe]|verd[ei]|ross[oaie]|giall[oaie]|il|lo|la|le|gli|della|delle|per|che|non|grazie|ciao)\b/iu.test(
     text,
   );
 }

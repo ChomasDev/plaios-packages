@@ -1,0 +1,25 @@
+schemaVersion: 1
+id: creator-studio
+name: Creator Studio
+version: 0.1.0
+description: Track series from research and scripts to handoffs and user-reported results
+interfaces:
+  - id: creator-studio.action
+    kind: action
+    name: CreatorStudioCapability
+    className: CreatorStudioCapability
+    description: Manage episodes and compare real results in a private production workspace
+    surfaces: [local, web]
+    permissions: [creator.read, creator.write, web.search]
+    required: [database]
+    optional: [discovery, events]
+    capability:
+      id: creator.studio
+      name: manage_creator_studio
+      version: 1.0.0
+      description: Plan episodes, choose hooks, track assets and compare user-reported results.
+      permissions: [creator.read, creator.write, web.search]
+      tags: [creator, studio, series, go2match, script, hooks, video, results]
+      execution: { idempotentActions: [list, show, compare, tools], timeoutMs: 310000 }
+    startup: { when: always }
+    web: { entry: ./web/action, export: default, styles: ./web/styles.css }

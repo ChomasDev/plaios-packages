@@ -1,3 +1,5 @@
+import type { Environment } from "@plaios/core/domain";
+
 export interface RemoteDevice {
   id: string;
   name: string;
@@ -19,14 +21,14 @@ export interface PublicDevice {
   hasKey: boolean;
 }
 
-interface DeviceOptions {
+export interface DeviceOptions {
   devices?: unknown;
   host?: string;
   user?: string;
   port?: number | string;
   privateKey?: string;
   privateKeyPath?: string;
-  env?: { get(key: string): string | undefined };
+  env?: Pick<Environment, "get">;
 }
 
 export function parseDevices(options: DeviceOptions): RemoteDevice[] {

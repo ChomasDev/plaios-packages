@@ -1,9 +1,11 @@
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { query, type EffortLevel, type Options, type Query, type SDKMessage, type SDKResultMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { AIExecutableFunctionDefinition, AIFunctionCallResult, AIFunctionDefinition, AIFunctionProcessOptions, AIImageInput, AIInput, AIModelSettings, AIProcessOptions, AIProcessResult, System2, SystemAnswers, SystemAskOptions, SystemQuestions } from "@plaios/core";
-import { askWithFunctionCall } from "@plaios/systems";
+import type { AIExecutableFunctionDefinition, AIFunctionCallResult, AIFunctionDefinition, AIFunctionProcessOptions, AIImageInput, AIInput, AIModelSettings, AIProcessOptions, AIProcessResult, Environment, System2, SystemAnswers, SystemAskOptions, SystemQuestions } from "@plaios/core";
+import { askWithFunctionCall, cliEnvironment } from "@plaios/systems";
+import { trackTurns } from "./usage.js";
 import {
   createCapabilityFollowUp,
   createFunctionInstructions,
@@ -21,6 +23,7 @@ export * from "./steps.js";
 
 export interface ClaudeCodeProviderOptions {
   model?: string;
+  env?: Environment;
   /** Anthropic API key; without one the local Claude Code login (claude.ai subscription) is used. */
   apiKey?: string;
   effort?: EffortLevel;
@@ -43,13 +46,21 @@ export class ClaudeCodeProvider implements System2 {
   readonly provider = "claude-code" as const;
   readonly model: string;
   readonly settings: Readonly<AIModelSettings>;
-  private readonly options: ClaudeCodeProviderOptions;
+  private readonly environment: Readonly<Record<string, string>>;
+  private readonly effort?: EffortLevel;
+  private readonly executable?: string;
   private readonly workingDirectory: string;
 
   constructor(options: ClaudeCodeProviderOptions = {}) {
+    const environment = cliEnvironment("CLAUDE_CONFIG_DIR", options.env);
+    const apiKey = options.apiKey?.trim();
+    if (apiKey) environment.ANTHROPIC_API_KEY = apiKey;
+
     this.model = options.model?.trim() || DEFAULT_MODEL;
     this.settings = Object.freeze({ ...options.settings });
-    this.options = options;
+    this.environment = Object.freeze(environment);
+    this.effort = options.effort;
+    this.executable = options.pathToClaudeCodeExecutable;
     this.workingDirectory = options.workingDirectory ?? process.cwd();
   }
 
@@ -57,8 +68,8 @@ export class ClaudeCodeProvider implements System2 {
     return {
       provider: this.provider,
       model: this.model,
-      effort: this.options.effort ?? "model default",
-      credentialMode: this.options.apiKey || process.env.ANTHROPIC_API_KEY ? "api-key" : "claude-code-session",
+      effort: this.effort ?? "model default",
+      credentialMode: Object.hasOwn(this.environment, "ANTHROPIC_API_KEY") ? "api-key" : "claude-code-session",
       workingDirectory: this.workingDirectory,
     };
   }
@@ -74,8 +85,10 @@ export class ClaudeCodeProvider implements System2 {
   async functionCall<TArguments>(input: string, definition: AIFunctionDefinition<TArguments>, options: Omit<AIProcessOptions, "stream"> = {}): Promise<AIFunctionCallResult<TArguments>> {
     validateDefinition(definition);
     const session = this.open(options, normalizeOutputSchema(definition.inputSchema), `Return the arguments for the required "${definition.name}" function.\nFunction description: ${definition.description}`);
+    const turn = trackTurns(session, this.model, options.onUsage);
+
     try {
-      const result = await lastResult(session.turn(await userContent(input)));
+      const result = await lastResult(turn(await userContent(input)));
       return { type: "function-call", name: definition.name, callId: `claude-code-${randomUUID()}`, arguments: structuredOutput(result) as TArguments };
     } finally {
       session.close();
@@ -90,9 +103,11 @@ export class ClaudeCodeProvider implements System2 {
 
   private async *streamPlain(input: AIInput, options: AIProcessOptions): AsyncGenerator<string> {
     const session = this.open(options);
+    const turn = trackTurns(session, this.model, options.onUsage);
+
     try {
       let streamed = false;
-      for await (const message of session.turn(await userContent(input))) {
+      for await (const message of turn(await userContent(input))) {
         const thought = thinkingDelta(message);
         if (thought) options.onReasoning?.(thought);
         if (message.type === "result") { if (!streamed && message.subtype === "success") yield message.result; return; }
@@ -107,6 +122,7 @@ export class ClaudeCodeProvider implements System2 {
   /** One Claude Code session for the whole loop: each capability result is a follow-up turn, not a new process. */
   private async *runFunctionLoop(input: AIInput, definitions: readonly AIExecutableFunctionDefinition[], options: AIFunctionProcessOptions): AsyncGenerator<string> {
     const session = this.open(options, createFunctionStepSchema(definitions), createFunctionInstructions(definitions));
+    const turn = trackTurns(session, this.model, options.onUsage);
     const maxSteps = Math.max(1, options.maxSteps ?? 100);
     try {
       let content = await userContent(input);
@@ -115,7 +131,7 @@ export class ClaudeCodeProvider implements System2 {
         let json = "";
         let sent = 0;
         let result: SDKResultMessage | undefined;
-        for await (const item of session.turn(content)) {
+        for await (const item of turn(content)) {
           if (item.type === "result") { result = item; break; }
           const thought = thinkingDelta(item);
           if (thought) { options.onReasoning?.(thought); continue; }
@@ -152,7 +168,7 @@ export class ClaudeCodeProvider implements System2 {
     signal?.addEventListener("abort", () => controller.abort(), { once: true });
     const sdkOptions: Options = {
       model: this.model,
-      ...(this.options.effort ? { effort: this.options.effort } : {}),
+      ...(this.effort ? { effort: this.effort } : {}),
       cwd: this.workingDirectory,
       systemPrompt: [providerInstructions, options.instructions?.trim(), taskInstructions?.trim()].filter(Boolean).join("\n\n"),
       // PLAIOS is the only tool provider: no built-in tools, no user settings, CLAUDE.md, hooks or MCP servers, nothing saved to ~/.claude.
@@ -164,11 +180,30 @@ export class ClaudeCodeProvider implements System2 {
       includePartialMessages: true,
       abortController: controller,
       ...(schema ? { outputFormat: { type: "json_schema", schema } } : {}),
-      ...(this.options.apiKey ? { env: { ...process.env, ANTHROPIC_API_KEY: this.options.apiKey } } : {}),
-      ...(this.options.pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable: this.options.pathToClaudeCodeExecutable } : {}),
+      env: { ...this.environment },
+      spawnClaudeCodeProcess: isolatedSpawn(this.environment),
+      ...(this.executable ? { pathToClaudeCodeExecutable: this.executable } : {}),
     };
     return new Session(sdkOptions);
   }
+}
+
+// The SDK can append arbitrary tracing headers to its supplied environment before spawning.
+function isolatedSpawn(environment: Readonly<Record<string, string>>): NonNullable<Options["spawnClaudeCodeProcess"]> {
+  return ({ command, args, cwd, signal, env: sdk }) => {
+    const env: Record<string, string> = { ...environment, CLAUDE_CODE_ENTRYPOINT: "sdk-ts" };
+    const version = sdk.CLAUDE_AGENT_SDK_VERSION;
+    if (version && /^\d+\.\d+\.\d+$/.test(version)) env.CLAUDE_AGENT_SDK_VERSION = version;
+    if (sdk.CLAUDE_CODE_SDK_READS_SESSION_STATE === "1") env.CLAUDE_CODE_SDK_READS_SESSION_STATE = "1";
+
+    return spawn(command === "node" ? process.execPath : command, args, {
+      cwd,
+      signal,
+      env,
+      stdio: ["pipe", "pipe", "ignore"],
+      windowsHide: true,
+    });
+  };
 }
 
 /** A Claude Code process fed through streaming input, so several turns share it. */
@@ -187,12 +222,9 @@ class Session {
       // next() rather than for-await: leaving a for-await would end the whole query.
       const { value, done } = await this.query.next();
       if (done) throw new Error("Claude Code ended the session before answering");
-      if (value.type === "result") {
-        if (value.subtype !== "success" || value.is_error) throw new Error(`Claude Code failed (${value.subtype}${value.subtype === "success" ? `: ${value.result}` : ""})`);
-        yield value;
-        return;
-      }
       yield value;
+
+      if (value.type === "result") return;
     }
   }
 

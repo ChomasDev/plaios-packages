@@ -236,6 +236,41 @@ test("Jev capability turns off matching lights from natural language", async () 
   );
 });
 
+test("Jev capability never turns off the TV for a lights request", async () => {
+  const { HomeAssistantJevCapability } = await import("../dist/src/index.js");
+  const office = { entity_id: "light.office", state: "on", attributes: { friendly_name: "Ufficio" }, last_changed: "2026-08-27T20:00:00.000Z" };
+  const requests = [];
+  const fetch = async (url, init = {}) => {
+    requests.push({ url, init });
+    if (url.endsWith("/api/states")) return Response.json([office, { ...states[2], state: "on" }]);
+    if (url.endsWith("/api/states/light.office")) return Response.json({ ...office, state: "off" });
+    if (url.includes("/api/services/")) return Response.json([]);
+    return new Response("Not found", { status: 404 });
+  };
+  const action = new HomeAssistantJevCapability({
+    env: { get: () => undefined },
+    baseUrl: "http://homeassistant.local:8123",
+    token: "secret-token",
+    fetch,
+    system1: new JevSystem1({ apiKey: "test", fetch: async () =>
+      Response.json({
+        model: "jev-latest",
+        answers: {
+          action: { type: "choice", choice: "turn_off", probabilities: { turn_off: 0.9 }, confidence: 0.8 },
+          "ent:light.office": { type: "noul", noul: 0.97 },
+          // Jev wrongly matches the TV too
+          "ent:media_player.salotto": { type: "noul", noul: 0.8 },
+        },
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }) }),
+  });
+
+  const result = await action.execute({ text: "spegni luci in ufficio" }, context);
+  assert.equal(result.success, true);
+  assert.deepEqual(result.data.entities.map((entity) => entity.entityId), ["light.office"]);
+  assert.equal(requests.some(({ url }) => url.includes("/api/services/media_player")), false);
+});
+
 test("Jev capability sets office light color even if routing picks brightness", async () => {
   const { HomeAssistantJevCapability } = await import("../dist/src/index.js");
   const office = {

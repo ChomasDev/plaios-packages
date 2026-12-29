@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: action-home-assistant
 name: Home Assistant
-version: 0.2.1
+version: 0.3.0
 description: Discover and control Home Assistant lights, switches, TVs, media players, covers, climate, cameras, sensors, and other entities
 interfaces:
   - id: home-assistant.action
@@ -91,7 +91,7 @@ interfaces:
       name: control_home_assistant_jev
       description: Takes a natural-language smart-home command and executes it without a generative model.
       permissions: [network.http, home-assistant.control]
-      tags: [direct, home-assistant, smart-home, lights, light, luci, luce, spegnere, accendi, ufficio, switch, tv, media-player]
+      tags: [direct, direct-read, home-assistant, smart-home, lights, light, luci, luce, spegnere, accendi, ufficio, switch, tv, media-player]
       execution: { timeoutMs: 20000, idempotent: false }
     startup: { when: ifConfigured }
     web: { entry: ./web/action, export: default, styles: ./web/styles.css }

@@ -1,0 +1,39 @@
+schemaVersion: 1
+id: missions
+name: Mission Control
+version: 0.1.0
+description: Persist background work, wait for events and verify each result before continuing
+interfaces:
+  - id: missions.input
+    kind: input
+    name: MissionControl
+    className: MissionControl
+    description: Runs a bounded sequence of allowed capabilities and reports verified outcomes
+    channel: missions
+    required: [database, discovery]
+    optional: [events]
+    config:
+      - key: outputChannel
+        type: string
+        env: MISSIONS_OUTPUT_CHANNEL
+        default: telegram
+        description: Channel for private notifications to the configured owner
+      - key: allowedCalls
+        type: string
+        env: MISSIONS_ALLOWED_CALLS
+        default: t3code.control:read_thread,lists.manage:show,lists.manage:list
+        description: Comma-separated capability IDs, each with an exact action after a colon when applicable
+      - key: maxAttempts
+        type: number
+        default: 6
+        description: Maximum attempts per idempotent step (1–20)
+      - key: retrySeconds
+        type: number
+        default: 15
+        description: Initial retry delay in seconds (1–300), doubled up to five minutes
+      - key: timeoutSeconds
+        type: number
+        default: 30
+        description: Maximum duration of one call in seconds (1–300)
+    startup: { when: always }
+    web: { entry: ./web/input, export: default, styles: ./web/styles.css }

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#102140">
+    <meta name="referrer" content="no-referrer">
+    <meta name="format-detection" content="telephone=no, email=no, address=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="PLAIOS">
+    <title>Schermo PLAIOS</title>
+    <link rel="icon" type="image/png" href="/icon-192.png">
+    <link rel="apple-touch-icon" href="/icon-192.png">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="stylesheet" href="/receiver.css">
+    <script type="module" src="/receiver.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><img src="/icon-192.png" alt="" width="44" height="44">PLAIOS</div>
+      <p id="status" role="status">Avvio…</p>
+    </header>
+
+    <main>
+      <noscript>Attiva JavaScript per collegare lo schermo a PLAIOS.</noscript>
+      <form id="pairing" method="post" hidden>
+        <h1>Abbina lo schermo</h1>
+        <p>Genera un codice in PLAIOS e inseriscilo qui entro 5 minuti.</p>
+        <label for="code">Codice a 8 cifre</label>
+        <div class="viewfinder">
+          <input id="code" type="text" inputmode="numeric" pattern="[0-9]{8}" required
+            maxlength="8" autocomplete="one-time-code" placeholder="········"
+            aria-describedby="pair-error" spellcheck="false">
+        </div>
+        <button id="pair" type="submit">Abbina</button>
+        <p id="pair-error" role="alert"></p>
+      </form>
+
+      <section id="waiting" hidden>
+        <h1 id="name" dir="auto"></h1>
+        <p>Lascia aperta la pagina per vedere le risposte di PLAIOS.</p>
+      </section>
+
+      <div aria-live="polite" aria-atomic="true">
+        <article id="frame" hidden>
+          <h1 id="title" dir="auto"></h1>
+          <div id="content"></div>
+        </article>
+      </div>
+    </main>
+
+    <footer>
+      <details id="help">
+        <summary>Su iPhone e con gli occhiali</summary>
+        <p>In Safari apri il menu Condividi e scegli «Aggiungi alla schermata Home».
+          Apri l’icona dalla Home prima di abbinare lo schermo.</p>
+        <p>Tieni l’iPhone sbloccato e la pagina in primo piano. iOS può sospenderla in
+          background. Se passi a un’altra app, riapri PLAIOS per ricevere le risposte.
+          L’apertura automatica non è garantita.</p>
+        <p>In modalità telefono, anche se usi Ray-Ban Meta o Even G2, le risposte visive
+          compaiono qui sull’iPhone. Questa pagina non le invia alle lenti.</p>
+      </details>
+      <div id="controls" hidden>
+        <button id="fullscreen" type="button" aria-pressed="false" hidden>Schermo intero</button>
+        <button id="unpair" type="button">Scollega</button>
+        <button id="dismiss" type="button" aria-keyshortcuts="Escape" hidden>Chiudi</button>
+      </div>
+    </footer>
+  </body>
+</html>

@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: action-gods-eye-view
 name: God's Eye View
-version: 0.8.0
+version: 0.8.1
 description: Run the native Mapbox 3D God's Eye View globe with PLAIOS AI control and progressive geospatial layers
 interfaces:
   - id: gods-eye-view.action
@@ -13,6 +13,7 @@ interfaces:
     description: Runs and controls the native Mapbox 3D God's Eye View surface with live viewport-aware CCTV cameras
     surfaces: [network, web, desktop, macos]
     permissions: [network.http, network.ssh, remote.control, memory.write]
+    environmentKeys: [HOME, PATH, SSH_AUTH_SOCK, SSH_DEVICE_ID, SSH_DEVICE_NAME, SSH_OS]
     required: [env, memory]
     config:
       - key: baseUrl

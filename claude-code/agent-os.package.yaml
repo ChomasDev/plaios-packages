@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: claude-code
 name: Claude Code
-version: 0.1.1
+version: 0.1.2
 description: Claude as the PLAIOS model through the Claude Agent SDK, with your Claude Code login or an Anthropic API key, structured tool calling and no built-in tools
 interfaces:
   - id: claude-code.ai
@@ -14,6 +14,8 @@ interfaces:
     surfaces: [local, network]
     permissions: [ai.claude-code]
     required: []
+    optional: [env]
+    environmentKeys: [HOME, PATH, TMPDIR, USER, SHELL, LANG, USERPROFILE, SYSTEMROOT, TEMP, TMP, CLAUDE_CONFIG_DIR]
     config:
       - key: model
         env: CLAUDE_CODE_MODEL

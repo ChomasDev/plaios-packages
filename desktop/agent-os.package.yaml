@@ -1,0 +1,79 @@
+schemaVersion: 1
+id: desktop
+name: PLAIOS Desktop
+version: 0.1.1
+description: Talk to PLAIOS from the macOS app by voice or text, and let it run commands and control apps on your Mac
+interfaces:
+  - id: desktop.input
+    kind: input
+    name: DesktopAdapter
+    entry: .
+    export: .
+    className: DesktopAdapter
+    description: Receives text and voice messages from paired PLAIOS Desktop apps over an authenticated WebSocket
+    channel: desktop
+    surfaces: [network, desktop]
+    permissions: [network.inbound, desktop.control]
+    required: []
+    config:
+      - key: hostname
+        env: PLAIOS_DESKTOP_HOST
+        type: string
+        required: false
+        default: 127.0.0.1
+        description: Listen host (0.0.0.0 to pair a Mac on your network)
+      - key: port
+        env: PLAIOS_DESKTOP_PORT
+        type: number
+        required: false
+        default: 4777
+        description: WebSocket listen port
+      - key: token
+        env: PLAIOS_DESKTOP_TOKEN
+        type: secret
+        required: false
+        description: Pairing token the app must send. Empty means a new random token on every reload
+      - key: publicUrl
+        env: PLAIOS_DESKTOP_PUBLIC_URL
+        type: string
+        required: false
+        description: URL the app should dial when behind a proxy, e.g. wss://plaios.example.com/desktop
+      - key: userId
+        env: AGENT_OS_USER_ID
+        type: string
+        required: false
+        description: Stable user id for long-term memory
+      - key: device
+        env: PLAIOS_DESKTOP_DEVICE
+        type: string
+        required: false
+        default: mac
+        description: Stable origin for display routing, independent of the paired computer name
+      - key: room
+        env: PLAIOS_DESKTOP_ROOM
+        type: string
+        required: false
+        description: Optional room for display routing
+    startup:
+      when: always
+    web:
+      entry: ./web/input
+      export: default
+      styles: ./web/styles.css
+  - id: desktop.output
+    kind: output
+    name: DesktopAdapter
+    entry: .
+    export: .
+    className: DesktopAdapter
+    description: Streams answers to the Mac that asked, or shows them as a notification on every paired Mac
+    channel: desktop
+    surfaces: [network, desktop]
+    permissions: [network.inbound]
+    required: [input]
+    startup:
+      when: always
+    web:
+      entry: ./web/input
+      export: default
+      styles: ./web/styles.css

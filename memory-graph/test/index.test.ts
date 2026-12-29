@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import type { Database, Memory } from "@plaios/core/domain";
+import { createHash } from "node:crypto";
+import test, { type TestContext } from "node:test";
+import type { CapabilityExecutionContext, Database, Memory } from "@plaios/core/domain";
 import { SQLiteDatabaseProvider } from "@plaios/sqlite";
 import {
   GraphMemory,
+  type GraphWriteInput,
   MemoryEdgeType,
   MemoryNodeType,
 } from "../src/index.js";
@@ -261,13 +263,13 @@ test("hybrid fusion keeps an exact Italian entity match above noisy vectors", as
 
 test("exposes a live graph management bridge", async () => {
   const provider = new SQLiteDatabaseProvider({ databasePath: ":memory:" });
-  const graph = new GraphMemory({ database: provider.scope("bridge-test") });
+  const graph = new GraphMemory({ database: provider.scope("bridge-test"), ownerId: "alice" });
 
   let data = await graph.microfrontendData();
   assert.equal(data.available, true);
   assert.equal(data.totalNodes, 0);
 
-  data = await data.actions!.remember({ content: "Alice enjoys rock climbing", userId: "alice" });
+  data = await data.actions!.remember({ content: "Alice enjoys rock climbing" });
   assert.ok(data.totalNodes >= 1);
   assert.ok(data.nodes.some(({ label }) => label.includes("Alice enjoys rock climbing")));
 
@@ -285,8 +287,8 @@ test("stores protocol nodes and lists them by type", async () => {
     label: "protocollo agentos",
     data: {
       trigger: "protocollo agentos",
-      expansion: "Apri http://100.103.217.8:3100 sul Mac",
-      url: "http://100.103.217.8:3100",
+      expansion: "Apri http://192.0.2.40:3100 sul Mac",
+      url: "http://192.0.2.40:3100",
     },
     kind: "procedural",
     userId: "thomas",
@@ -297,6 +299,356 @@ test("stores protocol nodes and lists them by type", async () => {
   assert.equal(protocols.length, 1);
   assert.equal(protocols[0]?.type, MemoryNodeType.Protocol);
   assert.equal(protocols[0]?.label, "protocollo agentos");
-  assert.equal((protocols[0]?.data as { url?: string }).url, "http://100.103.217.8:3100");
+  assert.equal((protocols[0]?.data as { url?: string }).url, "http://192.0.2.40:3100");
   await provider.close();
+});
+
+for (const legacy of [false, true]) {
+  test(`durable recall keeps its node and edge budget for facts (legacy database: ${legacy})`, async (t) => {
+    const provider = new SQLiteDatabaseProvider({ databasePath: ":memory:" });
+    t.after(() => provider.close());
+
+    const database = provider.scope("recall-budget");
+
+    // Simulate older providers that accept query objects but ignore the new exclusion field.
+    if (legacy) {
+      const get = database.get.bind(database);
+
+      database.get = ((table: string, key: unknown) => {
+        if (typeof key === "object" && key !== null) {
+          const { exclude: _, ...query } = key as Record<string, unknown>;
+          return get(table, query);
+        }
+
+        return get(table, key as string);
+      }) as Database["get"];
+    }
+
+    const graph = new GraphMemory({
+      database,
+      maxEdgesPerNode: 2,
+      fallbackScanLimit: 2,
+      minimumVectorSimilarity: 1,
+      embeddingProvider: { embed: async (texts) => texts.map(() => []) },
+      traversalDepth: 1,
+    });
+
+    const userId = "owner";
+    const durableKinds = ["semantic", "episodic", "procedural"] as const;
+
+    for (const [index, label] of ["Lighthouse", "Cyclamen"].entries()) {
+      await graph.upsertNode({
+        id: label,
+        label,
+        type: "project",
+        data: {},
+        kind: "semantic",
+        userId,
+        createdAt: new Date(index),
+      });
+    }
+
+    for (let index = 0; index < 6; index += 1) {
+      const id = `chat-${index}`;
+      await graph.upsertNode({
+        id,
+        label: "conversation",
+        type: "message",
+        data: {},
+        kind: "working",
+        userId,
+        createdAt: new Date(10 + index),
+      });
+      await graph.link({ sourceId: id, targetId: "Lighthouse", type: "retrieved-context" });
+    }
+
+    await graph.link({ sourceId: "Cyclamen", targetId: "Lighthouse", type: "partner" });
+
+    const recalled = await graph.recall({
+      userId,
+      kinds: durableKinds,
+      text: "Lighthouse",
+      order: "newest",
+      limit: 2,
+    });
+
+    assert.deepEqual(recalled.map((entry) => entry.id), ["Lighthouse", "Cyclamen"]);
+    assert.equal(recalled[1]?.metadata?.graphDepth, 1);
+    assert.deepEqual(recalled[1]?.metadata?.graphRelatedVia, {
+      nodeId: "Lighthouse",
+      edgeType: "partner",
+    });
+
+    const history = await graph.recall({ userId, kinds: ["working"], order: "newest", limit: 2 });
+    assert.deepEqual(history.map((entry) => entry.id), ["chat-5", "chat-4"]);
+    assert.deepEqual((await graph.neighbors("chat-0", 1)).map((node) => node.id), ["Lighthouse"]);
+
+    const mixed = await graph.recall({
+      userId,
+      kinds: ["semantic", "working"],
+      text: "Lighthouse",
+      limit: 3,
+    });
+    assert.ok(mixed.some((entry) => entry.kind === "working"));
+  });
+}
+
+function graphFixture(t: TestContext, maxEdgesPerNode = 100) {
+  const provider = new SQLiteDatabaseProvider({ databasePath: ":memory:" });
+  t.after(() => provider.close());
+
+  const database = provider.scope("identities");
+  const graph = new GraphMemory({ database, maxEdgesPerNode, accessBoost: 0 });
+
+  return { graph, database };
+}
+
+function graphContext(userId?: string): CapabilityExecutionContext {
+  return {
+    runId: "run",
+    callId: "call",
+    userId,
+    sessionId: "shared-device",
+    startedAt: new Date(),
+  };
+}
+
+function graphRequest(role: string): GraphWriteInput {
+  return {
+    nodes: [
+      {
+        ref: "person",
+        type: "people",
+        label: "Ada",
+        attributes: [{ key: "role", value: role }],
+        weight: null,
+        factDate: null,
+      },
+      { ref: "project", type: "project", label: "Atlas", attributes: [], weight: null, factDate: null },
+    ],
+    edges: [{ sourceRef: "person", targetRef: "project", type: "leads", weight: null }],
+  };
+}
+
+test("a guest or unidentified caller cannot create entities or update an owner's existing graph", async (t) => {
+  const { graph } = graphFixture(t);
+  const owner = graphContext("owner");
+  assert.equal((await graph.execute(graphRequest("original"), owner)).success, true);
+
+  for (const context of [
+    ...[undefined, "", " ", " owner ", "guest", "ANON", "anonymous", "unknown", "plaios-session:42", "a\0b"]
+      .map(graphContext),
+    { ...owner, metadata: { guest: true } },
+    { ...owner, metadata: { anonymous: true } },
+    { ...owner, metadata: { userId: "other" } },
+    { ...owner, metadata: { ownerId: "other" } },
+  ]) {
+    const result = await graph.execute(graphRequest("replacement"), context);
+    assert.equal(result.success, false);
+
+    if (!result.success) {
+      assert.equal(result.error.code, "IDENTITY_REQUIRED");
+      assert.equal(result.error.retryable, false);
+    }
+  }
+
+  assert.equal((await graph.listNodes()).length, 2);
+  assert.equal((await graph.listNodes({ type: "people" }))[0]?.data.role, "original");
+});
+
+test("identical labels and sessions produce independent nodes and relationships for each user", async (t) => {
+  const { graph, database } = graphFixture(t);
+  const first = await graph.execute(graphRequest("designer"), graphContext("one"));
+  const second = await graph.execute(graphRequest("engineer"), graphContext("two"));
+  const updated = await graph.execute(graphRequest("director"), {
+    ...graphContext("one"),
+    sessionId: "second-device",
+  });
+  assert.equal(first.success, true);
+  assert.equal(second.success, true);
+  assert.equal(updated.success, true);
+  assert.deepEqual(first.data, updated.data);
+  assert.notEqual(first.data.nodes[0]?.id, second.data.nodes[0]?.id);
+  assert.notEqual(first.data.edges[0]?.id, second.data.edges[0]?.id);
+  assert.equal((await graph.listNodes({ type: "people", userId: "one" }))[0]?.data.role, "director");
+  assert.equal((await graph.listNodes({ type: "people", userId: "two" }))[0]?.data.role, "engineer");
+
+  for (const [userId, result] of [["one", first], ["two", second]] as const) {
+    const neighbors = await graph.neighbors(result.data.nodes[0]!.id, 3);
+    assert.deepEqual(neighbors.map((node) => node.userId), [userId]);
+  }
+
+  assert.equal((await database.get("nodes", {})).length, 4);
+  assert.equal((await database.get("edges", {})).length, 2);
+});
+
+test("session-only mentions and named owners occupy different identity spaces", async (t) => {
+  const { graph } = graphFixture(t);
+  const owner = await graph.execute(graphRequest("owner"), graphContext("named"));
+  assert.equal(owner.success, true);
+
+  await graph.remember({
+    id: "anonymous-message",
+    kind: "working",
+    sessionId: "named",
+    createdAt: new Date(),
+    content: { people: [{ name: "Ada", role: "session" }] },
+  });
+
+  const people = await graph.listNodes({ type: "people" });
+  assert.equal(people.length, 2);
+  assert.equal(people.find((node) => node.userId === "named")?.data.role, "owner");
+  assert.equal(people.find((node) => !node.userId)?.data.role, "session");
+  assert.deepEqual((await graph.neighbors("anonymous-message")).map((node) => node.userId), [undefined]);
+
+  const global = { id: "", type: "project", label: "Shared", data: {} };
+  const unowned = await graph.upsertNode(global);
+  const named = await graph.upsertNode({ ...global, userId: "global" });
+  assert.notEqual(unowned.id, named.id);
+});
+
+test("protocol updates are scoped by owner, including explicit ids and procedural memory entries", async (t) => {
+  const { graph } = graphFixture(t);
+  const protocol = {
+    id: "",
+    type: "protocol",
+    label: "Start work",
+    kind: "procedural" as const,
+    metadata: { namespace: "protocol" },
+  };
+  const first = await graph.upsertNode({ ...protocol, userId: "one", data: { instruction: "Open notes" } });
+  const second = await graph.upsertNode({ ...protocol, userId: "two", data: { instruction: "Open calendar" } });
+  assert.notEqual(first.id, second.id);
+
+  const entry = {
+    id: "protocol:start-work",
+    userId: "one",
+    kind: "procedural" as const,
+    content: "Open notes",
+    createdAt: new Date(),
+    metadata: { namespace: "protocol" },
+  };
+  await graph.remember(entry);
+
+  for (const userId of ["two", undefined]) {
+    await assert.rejects(graph.upsertNode({ ...first, userId, data: { instruction: "changed" } }));
+    await assert.rejects(graph.remember({ ...entry, userId, content: "changed" }));
+    await assert.rejects(graph.remember({ ...entry, id: first.id, userId, content: "changed" }));
+    await assert.rejects(graph.upsertNode({ ...first, id: entry.id, userId }));
+  }
+
+  await graph.remember({ ...entry, id: "protocol:two:start-work", userId: "two", content: "Open calendar" });
+  assert.equal((await graph.get(entry.id))?.content, "Open notes");
+  assert.equal((await graph.get("protocol:two:start-work"))?.content, "Open calendar");
+  assert.equal((await graph.listNodes({ type: "protocol", userId: "one" }))[0]?.data.instruction, "Open notes");
+  assert.equal((await graph.listNodes({ type: "protocol", userId: "two" }))[0]?.data.instruction, "Open calendar");
+});
+
+test("foreign endpoints and an existing edge id cannot be used to redirect a relationship", async (t) => {
+  const { graph } = graphFixture(t);
+  for (const [id, userId] of [["a", "one"], ["b", "one"], ["c", "two"], ["d", "two"]] as const) {
+    await graph.upsertNode({ id, userId, type: "topic", label: id, data: {} });
+  }
+
+  const edge = { id: "link", sourceId: "a", targetId: "b", type: "related" };
+  await graph.link(edge);
+  await assert.rejects(graph.link({ sourceId: "a", targetId: "c", type: "related" }));
+  await assert.rejects(graph.link({ ...edge, sourceId: "c", targetId: "d" }));
+  await graph.link({ ...edge, weight: 0.5 });
+  assert.deepEqual((await graph.neighbors("a")).map((node) => node.id), ["b"]);
+  assert.deepEqual(await graph.neighbors("c"), []);
+});
+
+test("two simultaneous first writes cannot claim the same explicit node for different users", async (t) => {
+  const { graph } = graphFixture(t);
+  const result = await Promise.allSettled(["one", "two"].map((userId) => graph.remember({
+    id: "shared",
+    userId,
+    kind: "semantic",
+    createdAt: new Date(),
+    content: userId,
+  })));
+
+  assert.equal(result.filter((item) => item.status === "fulfilled").length, 1);
+  const stored = await graph.get("shared");
+  assert.ok(stored);
+  assert.equal(stored.content, stored.userId);
+});
+
+test("legacy foreign edges never enter another user's neighborhood or survive deletion beyond the traversal budget", async (t) => {
+  const { graph, database } = graphFixture(t, 1);
+  for (const [id, userId] of [["a", "one"], ["b", "one"], ["c", "two"]] as const) {
+    await graph.upsertNode({ id, userId, type: "topic", label: id, data: {} });
+  }
+
+  await database.add("edges", {
+    id: "legacy",
+    sourceId: "a",
+    targetId: "c",
+    type: "related",
+    weight: 1,
+    metadata: {},
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  assert.deepEqual(await graph.neighbors("a", 3), []);
+  await graph.link({ sourceId: "a", targetId: "b", type: "related" });
+
+  await graph.forget("a");
+  await graph.upsertNode({ id: "a", userId: "two", type: "topic", label: "new", data: {} });
+  assert.deepEqual(await graph.neighbors("a"), []);
+  assert.equal((await database.get("edges", {})).length, 0);
+});
+
+test("foreign ids in model arguments are rejected before creating any node or edge", async (t) => {
+  const { graph, database } = graphFixture(t);
+  const input = graphRequest("user");
+  const [person, project] = input.nodes;
+  const [edge] = input.edges;
+  for (const forged of [
+    { ...input, userId: "other" },
+    { ...input, nodes: [person!, { ...project!, id: "foreign" }] },
+    { ...input, nodes: [person!, { ...project!, userId: "other" }] },
+    { ...input, edges: [{ ...edge!, id: "foreign" }] },
+    { ...input, edges: [{ ...edge!, targetId: "foreign" }] },
+  ]) {
+    const result = await graph.execute(forged, graphContext("local"));
+    assert.equal(result.success, false);
+
+    if (!result.success) assert.equal(result.error.code, "VALIDATION_ERROR");
+  }
+
+  assert.equal((await database.get("nodes", {})).length, 0);
+});
+
+test("legacy entities survive upgrades without merging sessions and named owners sharing an old key", async (t) => {
+  const { graph } = graphFixture(t);
+  const oldId = (value: string) =>
+    "entity-" + createHash("sha256").update(value + "\0people\0ada").digest("hex").slice(0, 24);
+  const base = { label: "Ada", type: "people", data: { previous: "legacy" } };
+  await graph.upsertNode({ ...base, id: oldId("one"), userId: "one" });
+  await graph.upsertNode({ ...base, id: oldId("two"), sessionId: "two" });
+
+  const named = await graph.execute(graphRequest("first"), graphContext("one"));
+  const other = await graph.execute(graphRequest("second"), graphContext("two"));
+  assert.equal(named.success, true);
+  assert.equal(other.success, true);
+  assert.equal(named.data.nodes[0]?.id, oldId("one"));
+  assert.notEqual(other.data.nodes[0]?.id, oldId("two"));
+
+  const session = await graph.upsertNode({ ...base, id: "", sessionId: "two", data: { updated: true } });
+  assert.equal(session.id, oldId("two"));
+  assert.deepEqual(session.data, { previous: "legacy", updated: true });
+  assert.deepEqual((await graph.listNodes({ type: "people", userId: "two" }))[0]?.data, { role: "second" });
+});
+
+test("node detail ids cannot collide through colons in ids or custom entity types", async (t) => {
+  const { graph, database } = graphFixture(t);
+  await graph.upsertNode({ id: "a:b", type: "c", label: "first", userId: "one", data: { value: 1 } });
+  await graph.upsertNode({ id: "a", type: "b:c", label: "second", userId: "two", data: { value: 2 } });
+
+  const first = await database.get("node_details", { where: { nodeId: "a:b" } });
+  const second = await database.get("node_details", { where: { nodeId: "a" } });
+  assert.deepEqual(first[0]?.data, { value: 1 });
+  assert.deepEqual(second[0]?.data, { value: 2 });
 });

@@ -1,7 +1,40 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { InputMessage } from "@plaios/core/domain";
 import { HttpError } from "./http-error.js";
 import type { ResolvedOpenRouterApiOptions } from "./types.js";
 import { firstHeader } from "./utils.js";
+
+/** Call only after HTTP authorization or a successful gateway handshake. */
+export function inputSession(
+  { userId, ownerId }: ResolvedOpenRouterApiOptions,
+  transport: "chat" | "responses" | "websocket",
+  thread?: string,
+  connectionId?: string,
+): Pick<InputMessage, "sessionId" | "userId" | "guest"> {
+  const trusted = userId && (!ownerId || userId === ownerId);
+
+  // Only a bound user or a live socket can carry a thread across turns.
+  const sessionId = JSON.stringify([
+    "openrouter-api",
+    transport,
+    trusted ? "user" : "guest",
+    userId,
+    userId ? undefined : connectionId ?? randomUUID(),
+    userId || connectionId ? thread : undefined,
+  ]);
+
+  if (trusted) return { sessionId, userId };
+
+  return {
+    sessionId,
+    userId,
+    guest: {
+      instructions: "Answer general questions using only the conversation supplied by this guest.",
+      capabilityIds: [],
+    },
+  };
+}
 
 export function authorize(
   request: IncomingMessage,

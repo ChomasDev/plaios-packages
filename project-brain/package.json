@@ -1,0 +1,77 @@
+{
+  "name": "@plaios/project-brain",
+  "version": "0.1.0",
+  "description": "Personal project context, topic branches, decisions and contextual reminders for PLAIOS",
+  "keywords": [
+    "plaios",
+    "context",
+    "project",
+    "project-memory",
+    "reminders"
+  ],
+  "plaios": {
+    "setup": [
+      {
+        "step": "tool",
+        "label": "Project Brain",
+        "hint": "Recall decisions and reminders when you return to a project",
+        "components": [
+          {
+            "interface": "project-brain.context",
+            "instanceId": "context:project-brain"
+          }
+        ],
+        "secrets": []
+      }
+    ]
+  },
+  "private": false,
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "files": [
+    "dist",
+    "web",
+    "agent-os.package.yaml",
+    "README.md"
+  ],
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./web/context": {
+      "types": "./dist/web/context/index.d.ts",
+      "import": "./dist/web/context/index.js"
+    },
+    "./web/styles.css": "./web/styles.css"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@plaios/core": "workspace:*",
+    "@plaios/microfrontend": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": ">=19.0.0"
+  },
+  "devDependencies": {
+    "@plaios/sqlite": "workspace:*",
+    "@types/node": "24.13.3",
+    "@types/react": "^19.0.0",
+    "react": "19.2.4",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

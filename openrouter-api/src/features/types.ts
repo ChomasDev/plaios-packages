@@ -37,8 +37,10 @@ export interface OpenRouterApiInputOptions {
   port?: number;
   apiKey?: string;
   sessionId?: string;
-  /** Stable identity used when a client does not send the OpenAI `user` field. */
+  /** Single identity explicitly bound to a verified API key. */
   userId?: string;
+  /** Host identity used only to restrict a different authenticated user to guest access. */
+  ownerId?: string;
   models?: string | readonly (string | OpenRouterApiModel)[];
   corsOrigins?: "*" | string | readonly string[] | false;
   maxBodyBytes?: number;
@@ -65,9 +67,7 @@ export interface ChatCompletionRequest {
   model: string;
   messages: ChatCompletionMessage[];
   stream?: boolean;
-  user?: string;
   session_id?: string;
-  [key: string]: unknown;
 }
 
 export interface ResponsesRequest {
@@ -75,9 +75,6 @@ export interface ResponsesRequest {
   input: unknown;
   instructions?: string;
   stream?: boolean;
-  user?: string;
-  previous_response_id?: string;
-  [key: string]: unknown;
 }
 
 export interface ResponseContext {

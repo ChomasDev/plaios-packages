@@ -1,0 +1,39 @@
+schemaVersion: 1
+id: research-watch
+name: Research Watch
+version: 0.1.0
+description: Save relevant new sources from the installed web search capability
+interfaces:
+  - id: research-watch.input
+    kind: input
+    name: ResearchWatch
+    className: ResearchWatch
+    description: Follow research topics and keep a deduplicated reading list
+    entry: .
+    export: .
+    channel: research-watch
+    surfaces: [web]
+    permissions: [web.search]
+    required: [database, discovery]
+    optional: [events]
+    config:
+      - key: outputChannel
+        env: RESEARCH_WATCH_OUTPUT_CHANNEL
+        type: string
+        default: telegram
+        description: Private output for scheduled alerts when enabled on a watch
+      - key: intervalMinutes
+        env: RESEARCH_WATCH_INTERVAL_MINUTES
+        type: number
+        default: 0
+        description: Default for new topics in minutes (0 for manual searches or 30–10080)
+    capability:
+      id: research.watch
+      version: 1.0.0
+      name: manage_research_watch
+      description: Track topics and save new relevant sources with the installed web search tool.
+      permissions: [web.search]
+      tags: [research, sources, news, topics, search]
+      execution: { timeoutMs: 35000, idempotent: false, idempotentActions: [list, show] }
+    startup: { when: always }
+    web: { entry: ./web/input, export: default, styles: ./web/styles.css }

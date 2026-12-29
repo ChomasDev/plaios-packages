@@ -8,17 +8,17 @@ const context = { runId: "run-1", callId: "call-1", startedAt: new Date() };
 const devices = JSON.stringify([
   {
     id: "mac-studio",
-    name: "Mac di Thomas",
-    host: "192.168.1.230",
-    user: "thomasfavero",
+    name: "Studio Mac",
+    host: "192.0.2.15",
+    user: "operator",
     os: "macos",
     privateKeyPath: "/tmp/agent-os-mac",
   },
   {
     id: "linux-box",
     name: "Villa",
-    host: "192.168.1.65",
-    user: "villafavero",
+    host: "192.0.2.20",
+    user: "agent",
     os: "linux",
     privateKeyPath: "/tmp/agent-os-linux",
   },
@@ -36,14 +36,16 @@ test("parses multiple devices and hides private keys from the dashboard", async 
   });
 
   const data = await action.microfrontendData();
+
+  assert.equal(action.listDevices()[0].id, "mac-studio");
   assert.equal(data.devices.length, 2);
-  assert.equal(data.devices[0].name, "Mac di Thomas");
+  assert.equal(data.devices[0].name, "Studio Mac");
   assert.equal(data.devices[0].hasKey, true);
   assert.equal(JSON.stringify(data).includes("/tmp/agent-os-mac"), false);
 
   const listed = await action.execute({ action: "list" }, context);
   assert.equal(listed.success, true);
-  if (listed.success) assert.match(listed.data.summary, /Mac di Thomas/);
+  if (listed.success) assert.match(listed.data.summary, /Studio Mac/);
   assert.equal(calls.length, 0);
 });
 
@@ -73,8 +75,8 @@ test("builds BatchMode SSH arguments with IdentitiesOnly", () => {
     {
       id: "mac",
       name: "Mac",
-      host: "192.168.1.230",
-      user: "thomas",
+      host: "192.0.2.15",
+      user: "alex",
       port: 22,
       os: "macos",
     },
@@ -88,7 +90,7 @@ test("builds BatchMode SSH arguments with IdentitiesOnly", () => {
     "-o", "StrictHostKeyChecking=accept-new",
     "-o", "ConnectTimeout=8",
   ]);
-  assert.equal(args.at(-2), "thomas@192.168.1.230");
+  assert.equal(args.at(-2), "alex@192.0.2.15");
   assert.equal(args.at(-1), "hostname");
 });
 
@@ -136,6 +138,8 @@ test("takes a macOS screenshot with an absolute screencapture path", async () =>
   );
   assert.equal(result.success, true);
   assert.match(calls[0].command, /\/usr\/sbin\/screencapture/);
+  assert.equal(result.data.localPath, undefined);
+  assert.equal(result.data.stderr, "");
 });
 
 test("copies a screenshot back to the host after capture", async () => {
@@ -171,12 +175,12 @@ test("opens a remembered Agent OS URL on the Mac", async () => {
   });
 
   const result = await action.execute(
-    { action: "open_url", deviceId: "mac-studio", command: "http://100.103.217.8:3100" },
+    { action: "open_url", deviceId: "mac-studio", command: "http://192.0.2.40:3100" },
     context,
   );
   assert.equal(result.success, true);
-  assert.match(calls[0].command, /open 'http:\/\/100\.103\.217\.8:3100'/);
-  if (result.success) assert.match(result.data.summary, /100\.103\.217\.8:3100/);
+  assert.match(calls[0].command, /open 'http:\/\/192\.0\.2\.40:3100'/);
+  if (result.success) assert.match(result.data.summary, /192\.0\.2\.40:3100/);
 });
 
 test("Jev capability remembers a protocol without calling SSH", async () => {
@@ -185,10 +189,6 @@ test("Jev capability remembers a protocol without calling SSH", async () => {
     env: { get: () => undefined },
     devices,
     memory: {
-      async upsertNode(node) {
-        stored.push(node);
-        return node;
-      },
       async remember(entry) {
         stored.push(entry);
       },
@@ -202,15 +202,18 @@ test("Jev capability remembers a protocol without calling SSH", async () => {
   });
 
   const result = await action.execute({
-    text: 'ricorda che quando dico "protocollo agentos" devi aprire sul mac agentos che è al ip http://100.103.217.8:3100',
-  }, context);
+    text: 'ricorda che quando dico "protocollo agentos" devi aprire sul mac agentos che è al ip http://192.0.2.40:3100',
+  }, { ...context, userId: "local" });
   assert.equal(result.success, true);
   if (result.success) {
     assert.equal(result.data.action, "none");
     assert.match(result.data.summary, /protocollo agentos/);
-    assert.match(result.data.summary, /100\.103\.217\.8:3100/);
+    assert.match(result.data.summary, /192\.0\.2\.40:3100/);
   }
-  assert.ok(stored.some((item) => item.type === "protocol"));
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].userId, "local");
+  assert.equal(stored[0].id, "protocol:local:protocollo-agentos");
+  assert.equal(stored[0].metadata.trigger, "protocollo agentos");
 });
 
 test("Jev capability ignores a non-remote protocol", async () => {
@@ -218,11 +221,15 @@ test("Jev capability ignores a non-remote protocol", async () => {
     env: { get: () => undefined },
     devices,
     memory: {
-      async listNodes() {
+      async recall({ userId }) {
+        assert.equal(userId, "local");
+
         return [{
-          type: "protocol",
-          label: "protocollo ragazza in casa",
-          data: {
+          id: "protocol:protocollo-ragazza-in-casa",
+          userId,
+          kind: "procedural",
+          metadata: {
+            namespace: "protocol",
             trigger: "protocollo ragazza in casa",
             expansion: "imposta le luci del ufficio rosse",
           },
@@ -237,7 +244,7 @@ test("Jev capability ignores a non-remote protocol", async () => {
     } }),
   });
 
-  const result = await action.execute({ text: "protocollo ragazza in casa" }, context);
+  const result = await action.execute({ text: "protocollo ragazza in casa" }, { ...context, userId: "local" });
   assert.equal(result.success, true);
   if (result.success) assert.equal(result.data.action, "none");
 });
@@ -248,14 +255,18 @@ test("Jev capability expands a stored protocol and opens the URL", async () => {
     env: { get: () => undefined },
     devices,
     memory: {
-      async listNodes() {
+      async recall({ userId }) {
+        assert.equal(userId, "local");
+
         return [{
-          type: "protocol",
-          label: "protocollo agentos",
-          data: {
+          id: "protocol:protocollo-agentos",
+          userId,
+          kind: "procedural",
+          metadata: {
+            namespace: "protocol",
             trigger: "protocollo agentos",
-            expansion: "Apri http://100.103.217.8:3100 sul Mac",
-            url: "http://100.103.217.8:3100",
+            expansion: "Apri http://192.0.2.40:3100 sul Mac",
+            url: "http://192.0.2.40:3100",
           },
         }];
       },
@@ -269,18 +280,51 @@ test("Jev capability expands a stored protocol and opens the URL", async () => {
     } }),
   });
 
-  const result = await action.execute({ text: "portocollo agentos" }, context);
+  const result = await action.execute({ text: "portocollo agentos" }, { ...context, userId: "local" });
   assert.equal(result.success, true);
   assert.equal(calls[0].device.id, "mac-studio");
-  assert.match(calls[0].command, /open 'http:\/\/100\.103\.217\.8:3100'/);
+  assert.match(calls[0].command, /open 'http:\/\/192\.0\.2\.40:3100'/);
 });
 
 test("reads a single device from host/user/key env fields", () => {
   const parsed = parseDevices({
-    host: "192.168.1.230",
-    user: "thomasfavero",
+    host: "192.0.2.15",
+    user: "operator",
     privateKeyPath: "/tmp/key",
   });
-  assert.equal(parsed[0].id, "thomasfavero-192-168-1-230");
+  assert.equal(parsed[0].id, "operator-192-0-2-15");
   assert.equal(parsed[0].os, "unknown");
+});
+
+test("Jev does not save or confirm personal protocols for a guest or missing identity", async () => {
+  let writes = 0;
+  const action = new SshJevCapability({
+    env: { get: () => undefined },
+    devices,
+    memory: { async remember() { writes++; } },
+  });
+
+  for (const identity of [{}, { userId: "anon" }, { userId: "local", metadata: { guest: true } }]) {
+    const result = await action.execute({
+      text: 'Ricorda che quando dico "inizia" devi aprire le note sul Mac',
+    }, { ...context, ...identity });
+    assert.equal(result.success, false);
+    assert.equal(result.error.code, "IDENTITY_REQUIRED");
+  }
+
+  assert.equal(writes, 0);
+});
+
+test("Jev reports unavailable memory without confirming or dispatching a protocol", async () => {
+  const action = new SshJevCapability({
+    env: { get: () => undefined },
+    devices,
+    ssh: async () => assert.fail("No SSH during protocol registration"),
+  });
+  const result = await action.execute({
+    text: 'Ricorda che quando dico "inizia" devi aprire le note sul Mac',
+  }, { ...context, userId: "local" });
+
+  assert.equal(result.success, false);
+  assert.equal(result.error.code, "MEMORY_UNAVAILABLE");
 });

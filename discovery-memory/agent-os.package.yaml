@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: discovery-memory
 name: In-Memory Discovery
-version: 0.1.0
+version: 0.2.0
 description: In-memory capability registry with deterministic text and tag discovery
 interfaces:
   - id: discovery-memory.discovery
@@ -10,7 +10,7 @@ interfaces:
     entry: .
     export: .
     className: InMemoryCapabilityDiscovery
-    description: Registers versioned capabilities and discovers them by exact tokens and tags
+    description: Ranks versioned tools by Italian and English search terms and exact tag filters
     surfaces: [local]
     required: []
     startup: { when: always }

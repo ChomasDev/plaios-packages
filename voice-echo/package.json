@@ -1,0 +1,91 @@
+{
+  "name": "@plaios/voice-echo",
+  "version": "0.2.0",
+  "keywords": [
+    "plaios",
+    "capability",
+    "input",
+    "output",
+    "voice",
+    "echo",
+    "alexa"
+  ],
+  "plaios": {
+    "setup": [
+      {
+        "step": "channel",
+        "label": "Echo (voice)",
+        "hint": "Talk live with your agent through an Amazon Echo running echo-dot-assist; only your voice gets every tool",
+        "components": [
+          {
+            "interface": "voice-echo.input",
+            "instanceId": "input:voice-echo"
+          },
+          {
+            "interface": "voice-echo.output",
+            "instanceId": "output:voice-echo"
+          }
+        ],
+        "secrets": [
+          {
+            "env": "VOICE_ECHO_HOST",
+            "question": "IP address of the Echo running echo-dot-assist (hassmic with PROTO=wyoming and ARGS=\"-D\")",
+            "secret": false
+          },
+          {
+            "env": "OPENAI_API_KEY",
+            "question": "OpenAI API key with access to GPT-Live",
+            "secret": true
+          }
+        ]
+      }
+    ]
+  },
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "files": [
+    "dist",
+    "web",
+    "agent-os.package.yaml",
+    "README.md"
+  ],
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./web/*": {
+      "types": "./dist/web/*/index.d.ts",
+      "import": "./dist/web/*/index.js"
+    },
+    "./web/styles.css": "./web/styles.css"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "pnpm build && node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "@plaios/core": "workspace:*",
+    "@plaios/microfrontend": "workspace:*",
+    "@plaios/voice-profile": "workspace:*",
+    "sherpa-onnx-node": "2.0.4"
+  },
+  "peerDependencies": {
+    "react": ">=19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "@types/react": "^19.0.0",
+    "react": "19.2.4",
+    "typescript": "7.0.2"
+  },
+  "description": "Live voice conversations with PLAIOS through an Amazon Echo running echo-dot-assist, with full access for the owner's voice only",
+  "publishConfig": {
+    "access": "public"
+  }
+}

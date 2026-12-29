@@ -290,7 +290,7 @@ function manifestFor(mode: CLIMode, commands: readonly string[]): CapabilityMani
 }
 
 function parseMode(value: string | undefined): CLIMode {
-  const mode = value?.trim() || "full";
+  const mode = value?.trim() || "allowlist";
   if (mode !== "full" && mode !== "read-only" && mode !== "allowlist") throw new Error(`mode must be full, read-only or allowlist: "${mode}"`);
   return mode;
 }

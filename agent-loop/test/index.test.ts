@@ -48,7 +48,6 @@ test("always exposes memory retrieval and forwards message identity", async () =
   const loop = new DefaultAgentLoop({
     model,
     capabilityDiscovery: {
-      async register() {},
       async get(id) { return id === "memory.retrieval" ? memoryCapability : undefined; },
       async discover() { return []; },
     },
@@ -114,7 +113,6 @@ test("bypassModel executes the capability with raw text and skips the generative
       },
     } as AIProvider,
     capabilityDiscovery: {
-      async register() {},
       async get(id) {
         return id === "home-assistant.jev" ? home : undefined;
       },
@@ -186,7 +184,6 @@ test("returns a protocol confirmation without calling a capability", async () =>
       },
     } as AIProvider,
     capabilityDiscovery: {
-      async register() {},
       async get() { return undefined; },
       async discover() { return []; },
     },
@@ -227,7 +224,7 @@ test("after a screenshot, describes the image when the user asked what it sees",
       return {
         success: true,
         data: {
-          summary: "Captured a screenshot on Mac di Thomas.",
+          summary: "Captured a screenshot on Studio Mac.",
           localPath: "/tmp/agent-os-screenshot.png",
         },
       };
@@ -250,7 +247,6 @@ test("after a screenshot, describes the image when the user asked what it sees",
       },
     } as AIProvider,
     capabilityDiscovery: {
-      async register() {},
       async get(id) {
         return id === "ssh.jev" ? ssh : undefined;
       },
@@ -275,7 +271,7 @@ test("after a screenshot, describes the image when the user asked what it sees",
   assert.deepEqual(modelInput, {
     text: [
       'The user said: "Riesce a fare uno screenshot del Mac e scrivermi su Telegram cosa vedi?"',
-      "Captured a screenshot on Mac di Thomas.",
+      "Captured a screenshot on Studio Mac.",
       "A screenshot was captured. Describe clearly what you see on the screen, in the user's language.",
       "Be specific about apps, windows, text, and layout. Do not mention file paths unless useful.",
     ].join("\n"),
@@ -291,3 +287,51 @@ const memoryManifest: CapabilityManifest = {
   description: "Search memory",
   inputSchema: { type: "object" },
 };
+
+test("a guest turn loads only the host's capabilities and uses the guest instructions", async () => {
+  const requested: string[] = [];
+  let instructions = "";
+  let modelCalled = false;
+  const model = {
+    provider: "test",
+    model: "test",
+    settings: {},
+    async processWithFunctions() {
+      throw new Error("a guest with no capabilities runs without tools");
+    },
+    async processInput(_input: AIInput, options: { instructions?: string }) {
+      modelCalled = true;
+      instructions = options.instructions ?? "";
+      return { type: "text" as const, text: "ciao" };
+    },
+    async functionCall() {
+      throw new Error("not used");
+    },
+  } as unknown as AIProvider;
+  const loop = new DefaultAgentLoop({
+    model,
+    capabilityDiscovery: {
+      async get(id) { requested.push(id); return undefined; },
+      async discover() { return []; },
+    },
+  });
+
+  const result = await loop.run(
+    {
+      id: "guest-1",
+      channel: "whatsapp",
+      sessionId: "whatsapp-guest",
+      text: "cosa sai fare?",
+      createdAt: new Date(),
+      guest: { instructions: "Rispondi per il locale Go2Match." },
+    },
+    { capabilityIds: [], stream: false, bypassModel: true },
+  );
+
+  assert.deepEqual(result, { type: "text", text: "ciao" });
+  assert.equal(modelCalled, true);
+  assert.deepEqual(requested, []);
+  assert.doesNotMatch(instructions, /You are PLAIOS/);
+  assert.match(instructions, /not the owner/);
+  assert.match(instructions, /Rispondi per il locale Go2Match\./);
+});

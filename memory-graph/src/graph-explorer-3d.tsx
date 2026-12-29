@@ -26,6 +26,7 @@ export function GraphExplorer3D({
   edgeMode,
   selectedId,
   onSelect,
+  bare = false,
 }: {
   nodes: GraphNodeDto[];
   edges: GraphEdgeDto[];
@@ -34,6 +35,8 @@ export function GraphExplorer3D({
   edgeMode: "context" | "all";
   selectedId?: string;
   onSelect: (id?: string) => void;
+  /** Only the graph: no axis, buttons or status, for borderless placements like the PLAIOS canvas. */
+  bare?: boolean;
 }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const graphRef = useRef<ForceGraphMethods<ThreeGraphNode, ThreeGraphLink> | undefined>(undefined);
@@ -181,13 +184,15 @@ export function GraphExplorer3D({
           }
         }}
       />
-      <div className="graph-axis" aria-hidden="true"><i className="x" /><i className="y" /><i className="z" /><span>XYZ</span></div>
-      <div className="absolute bottom-3 left-3 z-10 flex gap-1">
-        <Control label="Reheat spatial layout" onClick={() => { setSettled(false); graphRef.current?.d3ReheatSimulation(); }}>RUN</Control>
-        <Control label="Fit visible graph" onClick={() => graphRef.current?.zoomToFit(450, 72, isNodeVisible)}>FIT</Control>
-        <Control label="Reset camera" onClick={() => graphRef.current?.cameraPosition({ x: 0, y: 0, z: 420 }, { x: 0, y: 0, z: 0 }, 450)}>0</Control>
-      </div>
-      <div className="graph-spatial-status"><span className={settled ? "settled" : ""} />{settled ? "SIMULATION STABLE" : "SOLVING 3D LAYOUT"}</div>
+      {bare ? null : <>
+        <div className="graph-axis" aria-hidden="true"><i className="x" /><i className="y" /><i className="z" /><span>XYZ</span></div>
+        <div className="absolute bottom-3 left-3 z-10 flex gap-1">
+          <Control label="Reheat spatial layout" onClick={() => { setSettled(false); graphRef.current?.d3ReheatSimulation(); }}>RUN</Control>
+          <Control label="Fit visible graph" onClick={() => graphRef.current?.zoomToFit(450, 72, isNodeVisible)}>FIT</Control>
+          <Control label="Reset camera" onClick={() => graphRef.current?.cameraPosition({ x: 0, y: 0, z: 420 }, { x: 0, y: 0, z: 0 }, 450)}>0</Control>
+        </div>
+        <div className="graph-spatial-status"><span className={settled ? "settled" : ""} />{settled ? "SIMULATION STABLE" : "SOLVING 3D LAYOUT"}</div>
+      </>}
     </div>
   );
 }

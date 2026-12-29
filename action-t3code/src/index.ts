@@ -1,12 +1,12 @@
-import { SshCapability } from "@plaios/action-ssh";
 import type {
   Capability,
   CapabilityExecutionContext,
   CapabilityManifest,
   CapabilityResult,
   Environment,
+  RemoteClient,
 } from "@plaios/core/domain";
-
+import { SshRemoteClient } from "@plaios/remote-client";
 import { T3McpClient, T3ToolError, type T3Client } from "./client.js";
 
 export { T3McpClient, T3ToolError, type T3Client } from "./client.js";
@@ -46,10 +46,7 @@ export interface T3Project {
   workspaceRoot: string;
 }
 
-/** The slice of SshCapability used to reach the Mac. */
-export interface MacShell {
-  execute: SshCapability["execute"];
-}
+export type MacShell = Pick<RemoteClient, "execute">;
 
 export interface T3Dashboard {
   url: string | null;
@@ -63,7 +60,7 @@ export interface T3CodeCapabilityOptions {
   url?: string;
   token?: string;
   macDevice?: string;
-  /** SSH settings of the Mac, same keys as action-ssh; SSH_* env vars are used when absent. */
+  /** SSH settings for open_project. Missing values come from SSH_* environment variables. */
   devices?: string;
   host?: string;
   user?: string;
@@ -130,7 +127,11 @@ const manifest: CapabilityManifest = {
   },
   permissions: ["network.http", "network.ssh", "remote.control", "code.agents"],
   tags: ["t3", "t3code", "code", "coding", "agent", "repo", "repository", "project", "progetto", "apri", "open", "mac", "git", "clone"],
-  execution: { timeoutMs: 60_000, idempotent: false },
+  execution: {
+    timeoutMs: 60_000,
+    idempotent: false,
+    idempotentActions: ["list_projects", "read_thread", "list_threads"] satisfies T3Action[],
+  },
   examples: [
     { request: "Apri il progetto voya sul Mac", arguments: { action: "open_project", project: "voya" } },
     {
@@ -151,13 +152,14 @@ export class T3CodeCapability implements Capability<T3CodeInput, T3CodeOutput> {
   constructor(options: T3CodeCapabilityOptions) {
     const url = options.url ?? options.env.get("T3_MCP_URL");
     const token = options.token ?? options.env.get("T3_MCP_TOKEN");
+
     if (!options.client && (!url || !token)) {
       throw new Error("T3_MCP_URL and T3_MCP_TOKEN are required for T3CodeCapability");
     }
+
     this.url = url ?? null;
     this.client = options.client ?? new T3McpClient(url!, token!);
-    const { env, devices, host, user, port, privateKeyPath, privateKey } = options;
-    this.mac = options.mac ?? new SshCapability({ env, devices, host, user, port, privateKeyPath, privateKey });
+    this.mac = options.mac ?? new SshRemoteClient(options);
     this.macDevice = options.macDevice ?? options.env.get("T3_SSH_DEVICE") ?? null;
   }
 

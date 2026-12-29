@@ -1,0 +1,43 @@
+{
+  "name": "@plaios/output-video",
+  "version": "0.1.0",
+  "description": "Route visual responses to the paired display near the current input",
+  "keywords": ["plaios", "capability", "output", "video", "display"],
+  "plaios": {
+    "setup": [{
+      "step": "channel",
+      "label": "Paired displays",
+      "hint": "Show cards on the right screen alongside chat or voice",
+      "components": [{ "interface": "output-video.output", "instanceId": "output:video" }],
+      "secrets": []
+    }]
+  },
+  "type": "module",
+  "sideEffects": ["**/*.css"],
+  "files": ["dist", "web", "agent-os.package.yaml", "README.md", "PROTOCOL.md", "receiver"],
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/src/index.d.ts", "import": "./dist/src/index.js" },
+    "./web/output": { "types": "./dist/web/output/index.d.ts", "import": "./dist/web/output/index.js" },
+    "./web/styles.css": "./web/styles.css"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm build && node --experimental-strip-types --test test/*.test.ts test/*.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@plaios/core": "workspace:*",
+    "@plaios/microfrontend": "workspace:*"
+  },
+  "peerDependencies": { "react": ">=19.0.0" },
+  "devDependencies": {
+    "@plaios/sqlite": "workspace:*",
+    "@types/node": "24.13.3",
+    "@types/react": "^19.0.0",
+    "react": "19.2.4",
+    "typescript": "7.0.2"
+  },
+  "engines": { "node": ">=22.15.0" }
+}

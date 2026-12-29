@@ -19,6 +19,7 @@ import type {
   OpenRouterApiModel,
   ResolvedOpenRouterApiOptions,
 } from "./types.js";
+import { normalizeText } from "./utils.js";
 
 const DEFAULT_CHAT_PATHS = [
   "/v1/chat/completions",
@@ -49,13 +50,7 @@ export class OpenRouterApiInput implements InputInterface, OutputInterface {
       this.responses,
     );
     if (options.openClawCompatibility === true) {
-      this.webSocket = new OpenClawWebSocketGateway(
-        this.options.apiKey,
-        this.models,
-        options.backendModel,
-        options.backendProvider,
-        options.userId,
-      );
+      this.webSocket = new OpenClawWebSocketGateway(this.options, this.models);
     }
   }
 
@@ -155,8 +150,15 @@ export class OpenRouterApiInput implements InputInterface, OutputInterface {
 function resolveOptions(
   options: OpenRouterApiInputOptions,
 ): ResolvedOpenRouterApiOptions {
+  const { apiKey } = options;
+  if (apiKey !== undefined && apiKey !== "" && !normalizeText(apiKey)) {
+    throw new Error("OpenRouter API key must be a non-blank string");
+  }
+
   return {
     ...options,
+    userId: apiKey ? normalizeText(options.userId) : undefined,
+    ownerId: normalizeText(options.ownerId),
     hostname: options.hostname ?? "127.0.0.1",
     port: options.port ?? 3000,
     maxBodyBytes: Math.max(1, options.maxBodyBytes ?? 1_048_576),

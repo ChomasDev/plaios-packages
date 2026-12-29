@@ -1,0 +1,26 @@
+schemaVersion: 1
+id: skill-learning
+name: Skill Learning
+version: 0.1.0
+description: Review suggested procedures from repeated tool sequences and user corrections
+interfaces:
+  - id: skill-learning.context
+    kind: context
+    name: SkillLearningProvider
+    className: SkillLearningProvider
+    entry: .
+    export: .
+    description: Provide relevant, owner-approved checklists and observe tool outcomes
+    surfaces: [local]
+    permissions: [skills.read, skills.write]
+    required: [database]
+    optional: [events]
+    capability:
+      id: skills.manage
+      name: manage_skills
+      version: 1.0.0
+      description: Inspect skills and suggestions, pause a skill or dismiss a suggestion.
+      permissions: [skills.read, skills.write]
+      tags: [skills, procedures, suggestions, feedback]
+    startup: { when: always }
+    web: { entry: ./web/context, export: default, styles: ./web/styles.css }

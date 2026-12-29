@@ -42,7 +42,7 @@ export async function askWithFunctionCall(
       },
       strict: true,
     },
-    { signal: options.signal },
+    { signal: options.signal, ...(options.onUsage ? { onUsage: options.onUsage } : {}) },
   );
   return Object.fromEntries(entries.map(([key, q]) => [key, toAnswer(q, result.arguments?.[key])]));
 }

@@ -1,0 +1,46 @@
+{
+  "name": "@plaios/daily-briefing",
+  "version": "0.1.0",
+  "description": "Prioritize private Main summaries on demand or on an opt-in daily schedule",
+  "keywords": ["plaios", "capability", "input", "briefing", "summary", "schedule"],
+  "plaios": {
+    "setup": [{
+      "step": "tool",
+      "label": "Daily Briefing",
+      "hint": "Prioritize private Main summaries on demand or on an opt-in daily schedule",
+      "components": [{ "interface": "daily-briefing.input", "instanceId": "input:daily-briefing" }],
+      "secrets": []
+    }]
+  },
+  "private": false,
+  "type": "module",
+  "sideEffects": ["**/*.css"],
+  "files": ["dist", "web", "agent-os.package.yaml", "README.md"],
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/src/index.d.ts", "import": "./dist/src/index.js" },
+    "./web/input": { "types": "./dist/web/input/index.d.ts", "import": "./dist/web/input/index.js" },
+    "./web/styles.css": "./web/styles.css"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@plaios/core": "workspace:*",
+    "@plaios/microfrontend": "workspace:*"
+  },
+  "peerDependencies": { "react": ">=19.0.0" },
+  "devDependencies": {
+    "@plaios/sqlite": "workspace:*",
+    "@types/node": "24.13.3",
+    "@types/react": "^19.0.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "typescript": "7.0.2"
+  },
+  "engines": { "node": ">=22.5.0" },
+  "publishConfig": { "access": "public" }
+}

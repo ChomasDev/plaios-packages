@@ -43,6 +43,20 @@ export interface StoredEdge extends DatabaseRecord {
   updatedAt: Date;
 }
 
+export interface StoredImage extends DatabaseRecord {
+  id: string;
+  nodeId: string;
+  /** Path relative to the image directory. */
+  file: string;
+  mimeType: string;
+  bytes: number;
+  caption: string;
+  role: string;
+  source: string;
+  metadata: Record<string, unknown>;
+  createdAt: Date;
+}
+
 export interface RankedNode {
   node: StoredNode;
   score: number;
@@ -56,5 +70,6 @@ export interface RankedNode {
 export const TABLES = {
   details: "node_details",
   edges: "edges",
+  images: "node_images",
   nodes: "nodes",
 } as const;

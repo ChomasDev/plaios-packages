@@ -1,6 +1,6 @@
 {
   "name": "plaios",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "PLAIOS command line entrypoint",
   "keywords": ["plaios", "cli", "capabilities", "agents"],
   "private": false,
@@ -22,7 +22,7 @@
     "typescript": "7.0.2"
   },
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.15.0"
   },
   "publishConfig": {
     "access": "public"

@@ -1,6 +1,6 @@
 {
   "name": "@plaios/memory-graph",
-  "version": "0.5.0",
+  "version": "0.5.2-main.0",
   "description": "Weighted, decaying, vector-ranked graph memory capability for PLAIOS",
   "keywords": [
     "plaios",
@@ -17,6 +17,7 @@
     "dist",
     "web",
     "agent-os.package.yaml",
+    "COMPATIBILITY.md",
     "README.md"
   ],
   "main": "./dist/src/index.js",
@@ -34,7 +35,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/build-web.mjs",
-    "test": "pnpm build && node --test dist/test/index.test.js test/best-match.test.mjs",
+    "test": "pnpm build && node --test dist/test/*.test.js test/*.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

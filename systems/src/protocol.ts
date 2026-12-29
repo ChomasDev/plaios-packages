@@ -1,3 +1,5 @@
+import type { InputMessage, Memory, MemoryEntry } from "@plaios/core/domain";
+
 export interface ProtocolDefinition {
   trigger: string;
   instruction: string;
@@ -6,38 +8,20 @@ export interface ProtocolDefinition {
   device?: string;
 }
 
-export interface ProtocolMemory {
-  remember?(entry: {
-    id: string;
-    kind: "procedural";
-    content: string;
-    createdAt: Date;
-    userId?: string;
-    metadata: Record<string, unknown>;
-  }): Promise<void>;
-  recall?(query: {
-    text?: string;
-    kinds?: readonly string[];
-    userId?: string;
-    limit?: number;
-    metadata?: Record<string, unknown>;
-  }): Promise<readonly { content?: unknown; metadata?: Readonly<Record<string, unknown>> }[]>;
-  upsertNode?(node: {
-    id: string;
-    type: string;
-    label: string;
-    data: Record<string, unknown>;
-    userId?: string;
-    kind: "procedural";
-    metadata: Record<string, unknown>;
-  }): Promise<unknown>;
-  listNodes?(query?: { type?: string; userId?: string }): Promise<readonly {
-    type: string;
-    label: string;
-    data?: unknown;
-    metadata?: Readonly<Record<string, unknown>>;
-    userId?: string;
-  }[]>;
+export type ProtocolMemory = Partial<Pick<Memory, "remember" | "recall">>;
+
+export function protocolUserId({ userId, guest, metadata }: Pick<InputMessage, "userId" | "guest" | "metadata">) {
+  if (guest || metadata?.guest || metadata?.anonymous) return;
+
+  if (typeof userId !== "string" || !userId || userId.trim() !== userId || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(userId)) return;
+
+  if (/^(?:guest|anon|anonymous|unknown)$|^plaios-session:/i.test(userId)) return;
+
+  return userId;
+}
+
+function protocolId(userId: string, trigger: string) {
+  return `protocol:${encodeURIComponent(userId)}:${slug(trigger)}`;
 }
 
 export function parseProtocolRemember(text: string): ProtocolDefinition | undefined {
@@ -108,8 +92,10 @@ export async function saveProtocol(
   memory: ProtocolMemory | undefined,
   userId: string | undefined,
   protocol: ProtocolDefinition,
-): Promise<void> {
-  if (!memory) return;
+): Promise<boolean> {
+  const owner = protocolUserId({ userId });
+  if (!owner || !memory?.remember || !protocol.trigger.trim()) return false;
+
   const metadata = {
     namespace: "protocol",
     trigger: protocol.trigger,
@@ -118,27 +104,20 @@ export async function saveProtocol(
     ...(protocol.url ? { url: protocol.url } : {}),
     ...(protocol.device ? { device: protocol.device } : {}),
   };
-  if (typeof memory.upsertNode === "function") {
-    await memory.upsertNode({
-      id: "",
-      type: "protocol",
-      label: protocol.trigger,
-      data: { ...metadata },
-      ...(userId ? { userId } : {}),
-      kind: "procedural",
-      metadata,
-    });
-  }
-  if (typeof memory.remember === "function") {
-    await memory.remember({
-      id: `protocol:${slug(protocol.trigger)}`,
-      kind: "procedural",
-      content: `When the user says "${protocol.trigger}", ${protocol.expansion}`,
-      createdAt: new Date(),
-      ...(userId ? { userId } : {}),
-      metadata,
-    });
-  }
+
+  await memory.remember({
+    id: protocolId(owner, protocol.trigger),
+    userId: owner,
+    kind: "procedural",
+    content: `When the user says "${protocol.trigger}", ${protocol.expansion}`,
+    createdAt: new Date(),
+    metadata: {
+      ...metadata,
+      entities: [{ type: "protocol", name: protocol.trigger, data: metadata }],
+    },
+  });
+
+  return true;
 }
 
 export async function findMatchingProtocol(
@@ -146,71 +125,55 @@ export async function findMatchingProtocol(
   userId: string | undefined,
   utterance: string,
 ): Promise<ProtocolDefinition | undefined> {
-  if (!memory) return undefined;
-  const protocols = await loadProtocols(memory, userId, utterance);
-  return protocols.find((protocol) => matchProtocolTrigger(utterance, protocol.trigger));
-}
+  const owner = protocolUserId({ userId });
+  if (!owner || !memory?.recall || !utterance.trim()) return;
 
-async function loadProtocols(
-  memory: ProtocolMemory,
-  userId: string | undefined,
-  utterance: string,
-): Promise<ProtocolDefinition[]> {
-  const found: ProtocolDefinition[] = [];
-  if (typeof memory.listNodes === "function") {
-    const nodes = await memory.listNodes({ type: "protocol", ...(userId ? { userId } : {}) });
-    for (const node of nodes) pushProtocol(found, fromNode(node));
+  const entries = await memory.recall({
+    text: utterance,
+    userId: owner,
+    kinds: ["procedural"],
+    limit: 20,
+    metadata: { namespace: "protocol" },
+  });
+
+  let best: ProtocolDefinition | undefined;
+  let priority = -1;
+  for (const entry of entries) {
+    if (entry.kind !== "procedural" || protocolUserId(entry) !== owner) continue;
+
+    const protocol = fromEntry(entry);
+    if (!protocol || !matchProtocolTrigger(utterance, protocol.trigger)) continue;
+
+    // Prefer exact phrases and never let a stale, unscoped ID shadow its replacement.
+    const exact = normalizePhrase(protocol.trigger) === normalizePhrase(utterance);
+    const current = entry.id === protocolId(owner, protocol.trigger);
+    const rank = (exact ? 2 : 0) + (current ? 1 : 0);
+    if (rank <= priority) continue;
+
+    best = protocol;
+    priority = rank;
   }
-  if (found.length === 0 && typeof memory.recall === "function") {
-    const entries = await memory.recall({
-      text: utterance,
-      kinds: ["procedural"],
-      ...(userId ? { userId } : {}),
-      limit: 20,
-      metadata: { namespace: "protocol" },
-    });
-    for (const entry of entries) pushProtocol(found, fromEntry(entry));
-  }
-  return found;
+
+  return best;
 }
 
-function fromNode(node: {
-  label: string;
-  data?: unknown;
-  metadata?: Readonly<Record<string, unknown>>;
-}): ProtocolDefinition | undefined {
-  const data = isRecord(node.data) ? node.data : {};
-  const trigger = stringValue(data.trigger) ?? stringValue(node.metadata?.trigger) ?? node.label;
-  const instruction = stringValue(data.instruction)
-    ?? stringValue(data.expansion)
-    ?? stringValue(node.metadata?.expansion)
-    ?? trigger;
-  if (!trigger) return undefined;
-  return defineProtocol(trigger, instruction);
-}
-
-function fromEntry(entry: {
-  content?: unknown;
-  metadata?: Readonly<Record<string, unknown>>;
-}): ProtocolDefinition | undefined {
+function fromEntry(entry: MemoryEntry): ProtocolDefinition | undefined {
   const metadata = entry.metadata ?? {};
-  if (metadata.namespace !== "protocol" && metadata.graphNodeType !== "protocol") return undefined;
+  if (metadata.namespace !== "protocol" && metadata.graphNodeType !== "protocol") return;
+
   const content = isRecord(entry.content) ? entry.content : {};
   const trigger = stringValue(metadata.trigger)
     ?? stringValue(content.trigger)
     ?? stringValue(content.label);
   const instruction = stringValue(metadata.expansion)
+    ?? stringValue(metadata.instruction)
     ?? stringValue(content.expansion)
     ?? stringValue(content.instruction)
     ?? (typeof entry.content === "string" ? entry.content : undefined);
-  if (!trigger || !instruction) return undefined;
-  return defineProtocol(trigger, instruction);
-}
 
-function pushProtocol(output: ProtocolDefinition[], protocol?: ProtocolDefinition): void {
-  if (!protocol) return;
-  if (output.some((item) => normalizePhrase(item.trigger) === normalizePhrase(protocol.trigger))) return;
-  output.push(protocol);
+  if (!trigger || !instruction) return;
+
+  return defineProtocol(trigger, instruction);
 }
 
 function stripQuotes(value: string): string {

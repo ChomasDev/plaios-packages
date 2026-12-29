@@ -1,0 +1,28 @@
+schemaVersion: 1
+id: agent-budget
+name: Agent Budget
+version: 0.1.0
+description: Private usage, cost estimates and plugin performance from runtime events
+interfaces:
+  - id: agent-budget.action
+    kind: action
+    name: AgentBudgetCapability
+    className: AgentBudgetCapability
+    description: Read personal usage and compare monthly estimates with owner-defined thresholds
+    surfaces: [local]
+    permissions: [agent-budget.read, agent-budget.write]
+    required: [database, events]
+    config:
+      - key: maxEvents
+        type: number
+        default: 5000
+        description: Maximum retained events per user (1–20000)
+    capability:
+      id: agent-budget.read
+      name: read_agent_budget
+      version: 0.1.0
+      description: Read the current user's token usage, estimated costs and plugin performance.
+      permissions: [agent-budget.read]
+      tags: [budget, cost, tokens, usage, performance]
+    startup: { when: always }
+    web: { entry: ./web/action, export: default, styles: ./web/styles.css }

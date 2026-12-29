@@ -1,8 +1,8 @@
 schemaVersion: 1
 id: voice-live
 name: Live Voice
-version: 0.1.8
-description: Talk to PLAIOS in real time from the browser; the voice model calls every registered capability as a tool
+version: 0.2.0
+description: Talk to PLAIOS in real time from the browser with owner-scoped tools and display routing
 interfaces:
   - id: voice-live.input
     kind: input
@@ -10,29 +10,39 @@ interfaces:
     entry: .
     export: .
     className: VoiceLiveInput
-    description: OpenAI Realtime voice session (WebRTC) with all PLAIOS capabilities exposed as tools
+    description: OpenAI Realtime or GPT-Live voice session with tools from the protected catalog
     channel: voice-live
     surfaces: [web, network]
     permissions: [network.outbound, microphone]
     required: [discovery]
+    optional: [memory, system2, env]
     config:
       - key: apiKey
+        env: PLAIOS_VOICE_API_KEY
+        type: secret
+        required: false
+        description: OpenAI key for voice calls. Defaults to OPENAI_API_KEY.
+      - key: openaiApiKey
         env: OPENAI_API_KEY
         type: secret
-        required: true
-        description: OpenAI API key used to mint short-lived Realtime client secrets
+        required: false
+        description: Fallback OpenAI key when no dedicated voice key is set
       - key: model
         env: VOICE_LIVE_MODEL
         type: string
         required: false
         default: gpt-realtime-2.1
-        description: Realtime model id
+        description: OpenAI Realtime or GPT-Live model ID
       - key: voice
         env: VOICE_LIVE_VOICE
         type: string
         required: false
         default: marin
-        description: Output voice
+        description: OpenAI voice name or saved voice_ ID. Saved voices select GPT-Live with the default model.
+      - key: profile
+        type: string
+        required: false
+        description: Use morbida for a warmer, expressive voice. Leave empty for unprocessed playback.
       - key: instructions
         env: VOICE_LIVE_INSTRUCTIONS
         type: string
@@ -43,11 +53,16 @@ interfaces:
         type: string
         required: false
         description: Language you speak, as an ISO-639-1 code (for example it); empty lets the model guess
-      - key: userId
-        env: AGENT_OS_USER_ID
+      - key: device
+        env: VOICE_LIVE_DEVICE
         type: string
         required: false
-        description: User id attached to capability calls
+        description: Fixed origin for display routing. Leave empty to let the browser select an audio profile.
+      - key: room
+        env: VOICE_LIVE_ROOM
+        type: string
+        required: false
+        description: Optional room for display routing
     startup:
       when: ifConfigured
     web:

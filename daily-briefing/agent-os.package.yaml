@@ -1,0 +1,25 @@
+schemaVersion: 1
+id: daily-briefing
+name: Daily Briefing
+version: 0.1.0
+description: Private, prioritized Main summaries on demand or on an opt-in daily schedule
+interfaces:
+  - id: daily-briefing.input
+    kind: input
+    name: DailyBriefingAdapter
+    className: DailyBriefingAdapter
+    description: Build an owner-only briefing locally and optionally deliver changed updates
+    channel: daily-briefing
+    surfaces: [local]
+    permissions: [daily-briefing.read, daily-briefing.write]
+    required: [database, main]
+    optional: [events]
+    capability:
+      id: daily-briefing.read
+      name: read_daily_briefing
+      version: 0.1.0
+      description: Prepare the owner's private daily briefing from selected Main summaries.
+      permissions: [daily-briefing.read]
+      tags: [briefing, daily, summary, priorities]
+    startup: { when: always }
+    web: { entry: ./web/input, export: default, styles: ./web/styles.css }

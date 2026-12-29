@@ -5,7 +5,7 @@ Natural-language requests go through TypeSafe Jev (`ssh.jev`) and skip the gener
 
 ## Pair a Mac
 
-1. On the **server**, create an ed25519 key the villa will use to reach the Mac:
+1. On the **server**, create an ed25519 key the host will use to reach the Mac:
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/agent-os-mac -N "" -C agent-os
@@ -13,11 +13,11 @@ ssh-keygen -t ed25519 -f ~/.ssh/agent-os-mac -N "" -C agent-os
 
 2. On the **Mac**, install [Agent OS Remote](./macos/README.md). Paste the public key (`~/.ssh/agent-os-mac.pub`), enable Remote Login, and copy the pairing JSON.
 
-3. Add the computer to Agent OS:
+3. In the SSH component’s settings, use the address, account and key path returned by pairing. The sample values below are placeholders.
 
 ```yaml
 - package: "@plaios/action-ssh"
-  version: 0.1.1
+  version: 0.2.1
   interface: ssh.jev
   instanceId: action:ssh-jev
   config:
@@ -25,12 +25,12 @@ ssh-keygen -t ed25519 -f ~/.ssh/agent-os-mac -N "" -C agent-os
       [
         {
           "id": "mac-studio",
-          "name": "Mac di Thomas",
-          "host": "192.168.1.230",
-          "user": "thomasfavero",
+          "name": "Studio Mac",
+          "host": "192.0.2.15",
+          "user": "operator",
           "port": 22,
           "os": "macos",
-          "privateKeyPath": "/home/villafavero/.ssh/agent-os-mac"
+          "privateKeyPath": "/home/agent/.ssh/agent-os-mac"
         }
       ]
 ```

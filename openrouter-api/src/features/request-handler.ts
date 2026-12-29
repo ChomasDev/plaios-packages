@@ -11,7 +11,7 @@ import { compactHistory, ConversationStore } from "./conversation-store.js";
 import { HttpError } from "./http-error.js";
 import { writeError, writeJson } from "./http-response.js";
 import { safeLog } from "./logger.js";
-import { applyCors, authorize } from "./request-policy.js";
+import { applyCors, authorize, inputSession } from "./request-policy.js";
 import {
   parseChatCompletionRequest,
   parseResponsesRequest,
@@ -163,9 +163,10 @@ export class RequestHandler {
       completionId,
       "chat.completions",
     );
-    const sessionId = this.chatSessionId(request, body);
-    const messages = this.conversations.resolve(sessionId, body.messages);
-    const message = this.createMessage(request, body, completionId, sessionId, messages);
+    const thread = this.threadKey(request, body.session_id);
+    const session = inputSession(this.options, "chat", thread);
+    const messages = this.conversations.resolve(session.sessionId, body.messages);
+    const message = this.createMessage(request, body, completionId, session, messages);
     response.setHeader("x-request-id", completionId);
 
     await this.responses.run(context, message, listener);
@@ -181,7 +182,8 @@ export class RequestHandler {
     }
 
     const reply = output.chunks.join("");
-    this.conversations.remember(sessionId, messages, reply);
+    if (session.userId) this.conversations.remember(session.sessionId, messages, reply);
+
     context.responded = true;
     if (body.stream === true) {
       await writeSse(context, toAsyncIterable(output.chunks));
@@ -194,15 +196,15 @@ export class RequestHandler {
     request: IncomingMessage,
     body: ChatCompletionRequest,
     completionId: string,
-    sessionId: string,
+    session: ReturnType<typeof inputSession>,
     messages: readonly ChatCompletionMessage[],
   ): InputMessage {
     const history = compactHistory(messages.slice(0, -1));
+
     return {
       id: `input-${randomUUID()}`,
       channel: "openrouter-api",
-      sessionId,
-      userId: body.user ?? normalizeText(this.options.userId),
+      ...session,
       text: renderConversation(messages),
       createdAt: new Date(),
       metadata: {
@@ -223,15 +225,12 @@ export class RequestHandler {
     };
   }
 
-  private chatSessionId(request: IncomingMessage, body: ChatCompletionRequest): string {
+  private threadKey(request: IncomingMessage, sessionId?: string): string | undefined {
     return (
       normalizeText(firstHeader(request, "x-openclaw-session-key")) ??
-      body.session_id ??
+      sessionId ??
       normalizeText(firstHeader(request, "x-session-id")) ??
-      this.options.sessionId ??
-      (this.options.userId ? `openrouter-${this.options.userId}` : undefined) ??
-      (body.user ? `openrouter-${body.user}` : undefined) ??
-      "openrouter"
+      this.options.sessionId
     );
   }
 
@@ -240,18 +239,10 @@ export class RequestHandler {
     body: ResponsesRequest,
     completionId: string,
   ): InputMessage {
-    const sessionId =
-      normalizeText(firstHeader(request, "x-openclaw-session-key")) ??
-      normalizeText(firstHeader(request, "x-session-id")) ??
-      this.options.sessionId ??
-      (this.options.userId ? `openresponses-${this.options.userId}` : undefined) ??
-      (body.user ? `openresponses-${body.user}` : undefined) ??
-      "openresponses";
     return {
       id: `input-${randomUUID()}`,
       channel: "openrouter-api",
-      sessionId,
-      userId: body.user ?? normalizeText(this.options.userId),
+      ...inputSession(this.options, "responses", this.threadKey(request)),
       text: renderResponsesInput(body),
       createdAt: new Date(),
       metadata: {
@@ -264,7 +255,6 @@ export class RequestHandler {
         messageChannel: normalizeText(
           firstHeader(request, "x-openclaw-message-channel"),
         ),
-        previousResponseId: body.previous_response_id,
         stream: body.stream === true,
         remoteAddress: request.socket.remoteAddress,
       },

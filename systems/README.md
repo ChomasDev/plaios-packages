@@ -23,3 +23,16 @@ This package has the `choice` / `noul` builders, `noulOf`, `compactTurns` and re
    ```
 
    See the `ask` method in `action-home-assistant/src/jev.ts` for the version with fallback.
+
+## Remembered protocols
+
+Pass the host's `Memory` view and `protocolUserId(message)` or
+`protocolUserId(context)` to `saveProtocol` and `findMatchingProtocol`.
+Use the boolean result of `saveProtocol` before confirming a save. Without a
+known non-guest user or writable memory it returns `false`. Storage failures
+reject the call.
+
+The protocol ID includes the encoded user ID and the normalized trigger.
+The same trigger can hold different instructions for different users.
+Recall accepts older procedural entries with a matching owner and gives
+updated entries priority. Unowned records are never assigned automatically.

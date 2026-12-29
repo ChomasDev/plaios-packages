@@ -1,7 +1,7 @@
 {
   "name": "@plaios/telegram",
-  "version": "0.1.3",
-  "description": "Telegram input and output capability for PLAIOS",
+  "version": "0.2.0",
+  "description": "Conversational Telegram input, streaming replies and progress updates for PLAIOS",
   "keywords": [
     "plaios",
     "capability",
@@ -9,6 +9,21 @@
     "input",
     "output"
   ],
+  "plaios": {
+    "setup": [{
+      "step": "channel",
+      "label": "Telegram bot",
+      "hint": "Receive text, photos and voice notes and reply in short messages",
+      "components": [
+        { "interface": "telegram.input", "instanceId": "input:telegram" },
+        { "interface": "telegram.output", "instanceId": "output:telegram" }
+      ],
+      "secrets": [
+        { "env": "TELEGRAM_BOT_TOKEN", "question": "Telegram bot token from BotFather", "secret": true },
+        { "env": "TELEGRAM_CHAT_ID", "question": "Your Telegram chat id" }
+      ]
+    }]
+  },
   "private": false,
   "type": "module",
   "sideEffects": [
@@ -17,7 +32,8 @@
   "files": [
     "dist",
     "web",
-    "agent-os.package.yaml"
+    "agent-os.package.yaml",
+    "README.md"
   ],
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
@@ -34,7 +50,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "pnpm build && node --test test/**/*.test.mjs",
+    "test": "pnpm build && node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
@@ -45,6 +61,9 @@
     "react": ">=19.0.0"
   },
   "devDependencies": {
+    "@plaios/agent-loop": "workspace:*",
+    "@plaios/discovery-memory": "workspace:*",
+    "@plaios/sqlite": "workspace:*",
     "@types/node": "24.13.3",
     "@types/react": "^19.0.0",
     "react": "19.2.4",

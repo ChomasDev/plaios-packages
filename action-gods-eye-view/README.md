@@ -17,14 +17,14 @@ The package vendors the upstream source, assets, documentation, and live-feed mi
 - A distinct low-poly traffic-light model for catalog entries explicitly identified as red-light or signal-enforcement cameras.
 - `gods-eye-view.open` AI capability and a `postMessage` bridge for PLAIOS navigation commands.
 - Honest migration placeholders for the remaining live data layers that have not yet been ported.
-- Local macOS browser opening or remote opening through `@plaios/action-ssh`.
-- Procedural memory for **“occhio di dio”**.
+- Local macOS browser opening or remote opening through the shared `@plaios/remote-client` SSH client.
+- Procedural memory for **“occhio di dio”**. The host supplies the owner ID. The dashboard marks the phrase as ready only when it has been saved for that owner.
 
 ## Configuration
 
 ```yaml
 - package: "@plaios/action-gods-eye-view"
-  version: 0.7.0
+  version: 0.8.1
   interface: gods-eye-view.action
   instanceId: action:gods-eye-view
   config:
@@ -36,13 +36,19 @@ The package vendors the upstream source, assets, documentation, and live-feed mi
     mapboxStyle: mapbox/standard-satellite
 ```
 
-The Mapbox public access token is required for the embedded PLAIOS surface. Keep it in `.env`; it is not included in the downloadable archive.
+The embedded PLAIOS surface requires a public Mapbox token. Configure it through the host. The token and style are visible to the local browser. Use a public `pk.` token with appropriate restrictions.
+
+The Mapbox surface does not load the standalone Cesium asset plugin. The workspace keeps `vite-plugin-cesium` as a development dependency for upstream builds and tests.
+
+The bundled server accepts HTTP on loopback only (`localhost`, `127.0.0.1` or `[::1]`). Set `bundledServer: false` for a separately managed server. The host starts a private Node process with an empty environment and passes only the selected settings over IPC. The Vite middleware and its browser client share one listener. The host removes the temporary cache after the process exits.
+
+PLAIOS supplies the server-side Google and OpenAI credentials explicitly. The embedded vendor adapter omits the standalone credential editor and conversation debug log. It never loads provider credentials from the host shell or a local dotenv file. When the port is occupied, the action reports an error and leaves the other service unopened.
 
 | Setting               | Purpose                                                                               |
 | --------------------- | ------------------------------------------------------------------------------------- |
 | `MAPBOX_ACCESS_TOKEN` | Required public `pk` token for the Mapbox globe, terrain, styles, and geocoding.      |
 | `MAPBOX_STYLE`        | Initial Mapbox style as `username/style-id`; defaults to `mapbox/standard-satellite`. |
-| `GOOGLE_MAPS_API_KEY` | Used only by the retained upstream standalone implementation.                         |
+| `GOOGLE_MAPS_API_KEY` | Optional server-side Google Places and Street View fallback.                            |
 | `CESIUM_ION_TOKEN`    | Used only by the retained upstream standalone implementation.                         |
 | `OPENAI_API_KEY`      | Enables the retained upstream realtime voice interface.                               |
 

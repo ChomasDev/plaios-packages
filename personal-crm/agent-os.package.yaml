@@ -1,0 +1,25 @@
+schemaVersion: 1
+id: personal-crm
+name: Personal CRM
+version: 0.1.0
+description: Private contacts, manual interaction history and dated commitments
+interfaces:
+  - id: personal-crm.action
+    kind: action
+    name: PersonalCrmCapability
+    className: PersonalCrmCapability
+    description: Search contacts, log interactions and prioritize upcoming follow-ups
+    surfaces: [local]
+    permissions: [crm.read, crm.write]
+    required: [database]
+    optional: [events]
+    capability:
+      id: personal.crm
+      name: manage_personal_crm
+      version: 1.0.0
+      description: Manage contacts, commitments and follow-ups without sending messages.
+      permissions: [crm.read, crm.write]
+      tags: [crm, contacts, commitments, follow-up, relationships]
+      execution: { idempotentActions: [list, show, search, priorities] }
+    startup: { when: always }
+    web: { entry: ./web/action, export: default, styles: ./web/styles.css }

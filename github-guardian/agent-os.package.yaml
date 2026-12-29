@@ -1,0 +1,44 @@
+schemaVersion: 1
+id: github-guardian
+name: GitHub Guardian
+version: 0.1.0
+description: Read-only GitHub Actions monitoring with failure and recovery history
+interfaces:
+  - id: github-guardian.input
+    kind: input
+    name: GitHubGuardian
+    className: GitHubGuardian
+    description: Watch GitHub repositories and workflows and prepare a T3 Code review when a run fails
+    entry: .
+    export: .
+    channel: github-guardian
+    surfaces: [network, web]
+    permissions: [network.http, github.read]
+    required: [database]
+    optional: [events]
+    config:
+      - key: token
+        env: GITHUB_TOKEN
+        type: secret
+        required: false
+        description: Optional GitHub token with read access to Actions
+      - key: outputChannel
+        env: GITHUB_GUARDIAN_OUTPUT_CHANNEL
+        type: string
+        default: telegram
+        description: Private output for scheduled alerts when enabled on a watch
+      - key: intervalMinutes
+        env: GITHUB_GUARDIAN_INTERVAL_MINUTES
+        type: number
+        default: 0
+        description: Default for new watches in minutes (0 for manual checks or 5–10080)
+    capability:
+      id: github.guardian
+      version: 1.0.0
+      name: manage_github_guardian
+      description: Track GitHub Actions failures and recoveries with read-only checks.
+      permissions: [network.http, github.read]
+      tags: [github, actions, ci, workflows, review]
+      execution: { timeoutMs: 15000, idempotent: false, idempotentActions: [list, show] }
+    startup: { when: always }
+    web: { entry: ./web/input, export: default, styles: ./web/styles.css }

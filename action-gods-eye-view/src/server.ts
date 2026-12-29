@@ -1,9 +1,8 @@
-import { existsSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { resolve } from "node:path";
-import { createRequire } from "node:module";
-
-import { createServer, type InlineConfig, type ViteDevServer } from "vite";
+import { fork, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 export interface BundledServerOptions {
   baseUrl: string;
@@ -14,94 +13,139 @@ export interface BundledServerOptions {
   openAiApiKey?: string;
 }
 
-type BrowserConfigFactory = (options: Record<string, unknown>) => InlineConfig;
-type PluginFactoryModule = { localProviderPlugins(): NonNullable<InlineConfig["plugins"]> };
-type NotFoundModule = { apiNotFoundPlugin(): NonNullable<InlineConfig["plugins"]>[number] };
+export type ServerSettings = Omit<BundledServerOptions, "baseUrl" | "cesiumIonToken"> & {
+  host: "127.0.0.1" | "::1";
+  port: number;
+};
+
+interface Session {
+  child: ChildProcess;
+  stopped: Promise<boolean>;
+}
+
+const START_TIMEOUT_MS = 15_000;
+const STOP_TIMEOUT_MS = 3_000;
 
 export class BundledGodsEyeViewServer {
-  private server: ViteDevServer | null = null;
-  private startPromise: Promise<void> | null = null;
-  private readonly restoredEnvironment = new Map<string, string | undefined>();
+  private session?: Session;
+  private pending = Promise.resolve();
 
   constructor(private readonly options: BundledServerOptions) {}
 
-  async ensureStarted(): Promise<void> {
-    this.startPromise ??= this.start();
-    return this.startPromise;
+  get ready(): boolean {
+    return this.session?.child.connected === true;
   }
 
-  async close(): Promise<void> {
-    await this.startPromise?.catch(() => undefined);
-    await this.server?.close();
-    this.server = null;
-    this.startPromise = null;
-    for (const [key, value] of this.restoredEnvironment) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    this.restoredEnvironment.clear();
-  }
+  ensureStarted(): Promise<void> {
+    return this.schedule(async () => {
+      if (this.ready) return;
 
-  private async start(): Promise<void> {
-    const url = new URL(this.options.baseUrl);
-    const root = resolveVendorRoot();
-    this.applyEnvironment("OPENAI_API_KEY", this.options.openAiApiKey);
-    this.applyEnvironment("GOOGLE_MAPS_API_KEY", this.options.googleMapsApiKey);
-    this.applyEnvironment("CESIUM_ION_TOKEN", this.options.cesiumIonToken);
-
-    const [{ createBrowserViteConfig }, providers, notFound] = await Promise.all([
-      import(pathToFileURL(resolve(root, "build/vite.js")).href) as Promise<{
-        createBrowserViteConfig: BrowserConfigFactory;
-      }>,
-      import(pathToFileURL(resolve(root, "server/providers/local.js")).href) as Promise<PluginFactoryModule>,
-      import(pathToFileURL(resolve(root, "server/standalone/api-not-found.js")).href) as Promise<NotFoundModule>,
-    ]);
-    const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
-    const require = createRequire(import.meta.url);
-    const cesiumRoot = resolve(require.resolve("cesium/package.json"), "..");
-    const appConfig = createBrowserViteConfig({
-      plugins: [...providers.localProviderPlugins(), notFound.apiNotFoundPlugin()],
-      googleApiKey: this.options.googleMapsApiKey,
-      cesiumToken: this.options.cesiumIonToken,
-      mapboxAccessToken: this.options.mapboxAccessToken,
-      mapboxStyle: this.options.mapboxStyle,
-      cesiumOptions: {
-        cesiumBuildRootPath: resolve(cesiumRoot, "Build"),
-        cesiumBuildPath: resolve(cesiumRoot, "Build/Cesium"),
-      },
-      embedded: true,
-      host: url.hostname,
-      port,
+      await this.stop();
+      this.session = await launch(settingsFor(this.options));
     });
-    this.server = await createServer({
-      ...appConfig,
-      root,
-      configFile: false,
-      server: {
-        ...appConfig.server,
-        host: url.hostname,
-        port,
-        strictPort: true,
-      },
-    });
-    await this.server.listen();
   }
 
-  private applyEnvironment(key: string, value: string | undefined): void {
-    if (!value || process.env[key] === value) return;
-    if (!this.restoredEnvironment.has(key)) {
-      this.restoredEnvironment.set(key, process.env[key]);
-    }
-    process.env[key] = value;
+  close(): Promise<void> {
+    return this.schedule(() => this.stop());
+  }
+
+  private schedule(operation: () => Promise<void>): Promise<void> {
+    const next = this.pending.then(operation);
+
+    // Keep subsequent retries usable after a failed bind, while returning the failure to its caller.
+    this.pending = next.catch(() => undefined);
+
+    return next;
+  }
+
+  private async stop(): Promise<void> {
+    const session = this.session;
+    this.session = undefined;
+
+    if (session) await shutdown(session);
   }
 }
 
-function resolveVendorRoot(): string {
-  const candidates = [
-    fileURLToPath(new URL("../vendor/gods-eye-view/", import.meta.url)),
-    fileURLToPath(new URL("../../vendor/gods-eye-view/", import.meta.url)),
-  ];
-  const root = candidates.find((candidate) => existsSync(resolve(candidate, "package.json")));
-  if (!root) throw new Error("Bundled God's Eye View source is missing from the action package");
-  return root;
+function settingsFor(options: BundledServerOptions): ServerSettings {
+  const url = new URL(options.baseUrl);
+
+  if (url.protocol !== "http:" || url.username || url.password || url.port === "0" ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+    throw new Error("The bundled globe needs an HTTP loopback address.");
+  }
+
+  return {
+    host: url.hostname === "[::1]" ? "::1" : "127.0.0.1",
+    port: Number(url.port || 80),
+    googleMapsApiKey: options.googleMapsApiKey,
+    openAiApiKey: options.openAiApiKey,
+    mapboxAccessToken: options.mapboxAccessToken,
+    mapboxStyle: options.mapboxStyle,
+  };
+}
+
+async function launch(settings: ServerSettings): Promise<Session> {
+  const cwd = await mkdtemp(join(tmpdir(), "plaios-globe-"));
+  const removeCache = () => rm(cwd, { recursive: true, force: true, maxRetries: 3 });
+  let child: ChildProcess;
+
+  try {
+    // Vite mutates NODE_ENV and upstream providers use process.cwd() for caches.
+    // The child receives only the explicitly selected settings over a private IPC channel.
+    child = fork(new URL("./server-process.js", import.meta.url), [], {
+      cwd,
+      env: {},
+      execArgv: [],
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+    });
+  } catch {
+    await removeCache();
+    throw new Error("Cannot launch the bundled globe.");
+  }
+
+  const aborted = new AbortController();
+  const closed = new Promise<void>((resolve) => {
+    const done = () => {
+      aborted.abort();
+      resolve();
+    };
+
+    // Node can skip "close" after an explicit IPC disconnect. A failed spawn has no "exit".
+    child.once("exit", done);
+    child.once("close", done);
+  });
+  const stopped = closed.then(removeCache).then(() => true, () => false);
+  const session = { child, stopped };
+  const signal = AbortSignal.any([aborted.signal, AbortSignal.timeout(START_TIMEOUT_MS)]);
+
+  child.on("error", () => aborted.abort());
+
+  try {
+    const response = once(child, "message", { signal });
+    child.send(settings, (error) => {
+      if (error) aborted.abort();
+    });
+    const [status] = await response;
+
+    if (status !== "ready") {
+      throw new Error("Server failed to start.");
+    }
+
+    return session;
+  } catch {
+    await shutdown(session);
+    throw new Error("Cannot start the bundled globe. Check that the local port is free.");
+  }
+}
+
+async function shutdown({ child, stopped }: Session): Promise<void> {
+  if (child.connected) child.disconnect();
+
+  const timeout = setTimeout(() => child.kill("SIGKILL"), STOP_TIMEOUT_MS);
+  const removed = await stopped;
+  clearTimeout(timeout);
+
+  if (!removed) {
+    throw new Error("Cannot remove the bundled globe’s temporary cache.");
+  }
 }

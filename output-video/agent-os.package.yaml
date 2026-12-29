@@ -1,0 +1,51 @@
+schemaVersion: 1
+id: output-video
+name: output-video
+version: 0.1.0
+description: Show temporary visual answers on a paired screen alongside a primary reply
+interfaces:
+  - id: output-video.output
+    kind: output
+    name: VideoOutput
+    entry: .
+    export: .
+    className: VideoOutput
+    description: Companion display for owner requests from a configured channel, device or room
+    channel: video
+    surfaces: [network, web]
+    permissions: [network.inbound, display.present]
+    required: [database]
+    optional: [events]
+    config:
+      - key: host
+        type: string
+        default: 127.0.0.1
+        description: Bind address on loopback or an explicit private network interface
+      - key: port
+        type: number
+        default: 4788
+        description: Receiver HTTP port behind the private HTTPS proxy
+      - key: publicUrl
+        type: string
+        description: Optional HTTPS origin of the private receiver proxy
+      - key: allowedMediaOrigins
+        type: string
+        description: Comma-separated exact HTTPS origins for media. Empty disables media.
+      - key: ttlSeconds
+        type: number
+        default: 90
+        description: Seconds before a displayed frame clears (1 to 900)
+      - key: ackTimeoutMs
+        type: number
+        default: 5000
+        description: Milliseconds to wait for receiver acknowledgement (50 to 20000)
+    capability:
+      id: video.present
+      version: 0.1.0
+      name: show_on_screen
+      description: Show a text card, list, chart, image or video on the paired screen, or clear it.
+      permissions: [display.present]
+      tags: [video, display, screen, schermo, tv, mostra, grafico, chart, immagine]
+      execution: { timeoutMs: 25000, idempotent: false }
+    startup: { when: always }
+    web: { entry: ./web/output, export: default, styles: ./web/styles.css }

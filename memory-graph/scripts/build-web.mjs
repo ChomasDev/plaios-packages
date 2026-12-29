@@ -9,9 +9,6 @@ await build({
   target: "es2022",
   jsx: "automatic",
   sourcemap: true,
-  external: [
-    "react",
-    "react/jsx-runtime",
-    "@plaios/microfrontend",
-  ],
+  // Keep the module local to this plugin. The host resolves and caches its declared libraries.
+  packages: "external",
 });

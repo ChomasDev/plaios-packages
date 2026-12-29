@@ -31,7 +31,15 @@ export function GraphStatus({
   );
 }
 
-export function NodeDetails({ node, connectionCount, onClose, onForget }: { node?: GraphNodeDto; connectionCount: number; onClose: () => void; onForget?: (id: string) => void }) {
+interface NodeDetailsProps {
+  node?: GraphNodeDto;
+  connectionCount: number;
+  children?: React.ReactNode;
+  onClose: () => void;
+  onForget?: (id: string) => void;
+}
+
+export function NodeDetails({ node, connectionCount, children, onClose, onForget }: NodeDetailsProps) {
   if (!node) return null;
   return (
     <aside className="graph-inspector absolute bottom-3 right-3 top-3 z-20 w-[min(23rem,calc(100%-1.5rem))] border bg-background/95 shadow-2xl backdrop-blur-xl">
@@ -58,10 +66,13 @@ export function NodeDetails({ node, connectionCount, onClose, onForget }: { node
         <Field label="Session" value={node.sessionId ?? "global"} />
         <Field label="User" value={node.userId ?? "global"} />
       </div>
+      {children}
       {onForget ? (
         <button
           type="button"
-          onClick={() => onForget(node.id)}
+          onClick={() => {
+            if (window.confirm("Forget this node, its passages and all attached images?")) onForget(node.id);
+          }}
           className="mx-4 mb-4 h-9 border border-destructive/40 px-3 font-mono text-[10px] font-medium uppercase tracking-[.1em] text-destructive hover:bg-destructive/10"
         >
           Forget node

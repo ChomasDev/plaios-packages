@@ -6,6 +6,7 @@ import {
   type MicrofrontendProps,
 } from "@plaios/microfrontend";
 import { GraphStatus, NodeDetails } from "./graph-controls.js";
+import { GraphImagePanel } from "./graph-image-panel.js";
 import { GraphExplorer } from "./graph-explorer.js";
 import { GraphExplorer3D } from "./graph-explorer-3d.js";
 import type { GraphData } from "./graph-view-model.js";
@@ -21,7 +22,7 @@ export default function GraphMemoryMicrofrontend({
 }: MicrofrontendProps<GraphData>) {
   const [snapshot, setSnapshot] = useState(data);
   const [content, setContent] = useState("");
-  const [userId, setUserId] = useState("");
+  const actions = data?.actions;
   const [query, setQuery] = useState("");
   // Deep link from chat: #component/<instance>?node=<id> opens the explorer on that node.
   const [selectedId, setSelectedId] = useState<string | undefined>(() => new URLSearchParams(location.hash.split("?")[1] ?? "").get("node") ?? undefined);
@@ -51,8 +52,12 @@ export default function GraphMemoryMicrofrontend({
     setError(undefined);
     try {
       setSnapshot(await operation());
+
+      return true;
     } catch (value) {
       setError(value instanceof Error ? value.message : String(value));
+
+      return false;
     } finally {
       setBusy(false);
     }
@@ -87,13 +92,16 @@ export default function GraphMemoryMicrofrontend({
             className="graph-create"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!snapshot?.actions?.remember || !content.trim()) return;
-              void run(() => snapshot.actions!.remember({ content, userId })).then(() => setContent(""));
+              if (!actions?.remember || !content.trim()) return;
+
+              void run(() => actions.remember({ content })).then((saved) => {
+                if (saved) setContent("");
+              });
             }}
           >
-            <input value={content} onChange={(event) => setContent(event.target.value)} placeholder="Write a durable semantic memory…" />
-            <input value={userId} onChange={(event) => setUserId(event.target.value)} placeholder="user: global" />
-            <button disabled={busy || !content.trim()}>{busy ? "WRITING…" : "COMMIT"}</button>
+            <input disabled={!actions} value={content} onChange={(event) => setContent(event.target.value)} placeholder="Write a durable semantic memory…" />
+            <input readOnly aria-label="Memory owner" value={actions ? "Host owner" : "No owner"} />
+            <button disabled={!actions || busy || !content.trim()}>{busy ? "WRITING…" : "COMMIT"}</button>
           </form>
         </div>
 
@@ -116,8 +124,8 @@ export default function GraphMemoryMicrofrontend({
               <button type="button" className={edgeMode === "context" ? "active" : ""} onClick={() => setEdgeMode("context")}>CONTEXT</button>
               <button type="button" className={edgeMode === "all" ? "active" : ""} onClick={() => setEdgeMode("all")}>ALL</button>
             </div>
-            <button type="button" disabled={busy} onClick={() => snapshot?.actions?.refresh && void run(snapshot.actions.refresh)}>SYNC</button>
-            <button type="button" className="danger" disabled={busy || nodes.length === 0} onClick={() => snapshot?.actions?.clear && window.confirm("Clear every graph memory? This cannot be undone.") && void run(snapshot.actions.clear)}>CLEAR</button>
+            <button type="button" disabled={!actions || busy} onClick={() => actions && void run(actions.refresh)}>SYNC</button>
+            <button type="button" className="danger" disabled={!actions || busy || nodes.length === 0} onClick={() => actions && window.confirm("Clear all your graph memories and attached images? This cannot be undone.") && void run(actions.clear)}>CLEAR</button>
           </header>
 
           <div className="graph-context-bar">
@@ -154,8 +162,8 @@ export default function GraphMemoryMicrofrontend({
             {!snapshot?.available ? (
               <div className="pointer-events-none absolute inset-0 grid place-items-center text-center">
                 <div className="border bg-background/95 p-6 backdrop-blur">
-                  <p className="font-mono text-xs">GRAPH_STORE_NOT_INITIALIZED</p>
-                  <p className="mt-2 text-xs text-muted-foreground">Start the agent once to create the SQLite graph tables.</p>
+                  <p className="font-mono text-xs">GRAPH_UNAVAILABLE</p>
+                  <p className="mt-2 text-xs text-muted-foreground">Check that the agent is running with AGENT_OS_USER_ID configured.</p>
                 </div>
               </div>
             ) : null}
@@ -164,8 +172,19 @@ export default function GraphMemoryMicrofrontend({
               node={selected}
               connectionCount={connectionCount}
               onClose={() => setSelectedId(undefined)}
-              onForget={snapshot?.actions?.forget ? (id) => void run(() => snapshot.actions!.forget(id)).then(() => setSelectedId(undefined)) : undefined}
-            />
+              onForget={actions ? (id) => void run(() => actions.forget(id)).then((removed) => {
+                if (removed) setSelectedId(undefined);
+              }) : undefined}
+            >
+              {selected && data?.queries && actions && (
+                <GraphImagePanel
+                  key={JSON.stringify([selected.userId, selected.id])}
+                  nodeId={selected.id}
+                  actions={actions}
+                  queries={data.queries}
+                />
+              )}
+            </NodeDetails>
           </div>
 
           <footer className="graph-footer">
@@ -224,5 +243,26 @@ const MemoryGraphPreview = memo(function MemoryGraphPreview({ component, data, a
     </aside>
   </div></div>;
 });
+
+/**
+ * Borderless view for the PLAIOS canvas: the whole memory floating in the room, no frame or controls.
+ * Click a node to name it; open the full explorer from there. Renders nothing while memory is empty.
+ */
+export function Scene({ component, data }: MicrofrontendProps<GraphData>) {
+  const [selectedId, setSelectedId] = useState<string>();
+  const nodes = data?.nodes ?? [];
+  const edges = data?.edges ?? [];
+  const selected = nodes.find((node) => node.id === selectedId);
+  if (nodes.length === 0) return null;
+  return <div className="graph-scene">
+    <GraphExplorer3D bare nodes={nodes} edges={edges} query="" hiddenTypes={[]} edgeMode="all" selectedId={selectedId} onSelect={setSelectedId} />
+    <p className="graph-scene-caption">
+      {selected ? <>
+        <b>{selected.label}</b> · {selected.type}
+        <button type="button" onClick={() => { location.hash = `component/${encodeURIComponent(component.instanceId)}?node=${encodeURIComponent(selected.id)}`; }}>Open</button>
+      </> : <>Memory · {formatCount(nodes.length)} nodes · {formatCount(edges.length)} links</>}
+    </p>
+  </div>;
+}
 
 export const openui = [{ ...MEMORY_GRAPH_OPENUI, component: MemoryGraphPreview }];

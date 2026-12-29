@@ -1,8 +1,8 @@
-import type { System1, SystemAnswers, SystemAskOptions, SystemQuestions } from "@plaios/core/domain";
+import type { Environment, System1, SystemAnswers, SystemAskOptions, SystemQuestions } from "@plaios/core/domain";
 import { TypeSafeClient, type Fetch } from "@typesafe-ai/sdk";
 
 export interface JevSystem1Options {
-  env?: { get(key: string): string | undefined };
+  env?: Pick<Environment, "get">;
   apiKey?: string;
   /** Jev model; omitted uses TYPESAFE_DEFAULT_MODEL, then jev-latest. */
   model?: string;
@@ -23,15 +23,31 @@ export class JevSystem1 implements System1 {
   }
 
   async ask(state: Record<string, unknown>, questions: SystemQuestions, options: SystemAskOptions = {}): Promise<SystemAnswers> {
-    // Lazy: the SDK throws without an API key, which must not break startup.
+    // Keep an absent configured key from silently selecting process credentials inside the SDK.
+    if (!this.apiKey?.trim()) throw new Error("Missing Jev System 1 API key");
+
     this.client ??= new TypeSafeClient({
-      ...(this.apiKey ? { apiKey: this.apiKey } : {}),
+      apiKey: this.apiKey,
       ...(this.fetch ? { fetch: this.fetch } : {}),
     });
-    const { answers } = await this.client.systemOne(
+    const { answers, model, usage } = await this.client.systemOne(
       { state: state as never, questions: questions as never, model: this.model },
       { signal: options.signal },
     );
+    const inputTokens = tokens(usage?.input_tokens);
+    const outputTokens = tokens(usage?.output_tokens);
+    options.onUsage?.({
+      model: model || this.model,
+      calls: 1,
+      inputTokens,
+      outputTokens,
+      estimated: inputTokens === undefined || outputTokens === undefined,
+    });
+
     return answers as SystemAnswers;
   }
+}
+
+function tokens(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }

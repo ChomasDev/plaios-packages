@@ -24,11 +24,9 @@ export function parseChatCompletionRequest(
   }
 
   return {
-    ...value,
     model,
     messages: value.messages.map(parseMessage),
     stream: value.stream === true,
-    user: normalizeText(value.user),
     session_id: normalizeText(value.session_id),
   };
 }
@@ -42,13 +40,10 @@ export function parseResponsesRequest(value: unknown): ResponsesRequest {
   }
 
   return {
-    ...value,
     model: normalizeText(value.model) ?? "openclaw",
     input: value.input,
     instructions: normalizeText(value.instructions),
     stream: value.stream === true,
-    user: normalizeText(value.user),
-    previous_response_id: normalizeText(value.previous_response_id),
   };
 }
 

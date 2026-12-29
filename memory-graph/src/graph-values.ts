@@ -1,13 +1,40 @@
 import { createHash } from "node:crypto";
 import type { MemoryEntry } from "@plaios/core/domain";
+import type { StoredNode } from "./internal-types.js";
 import type { EdgeType, NodeType } from "./types.js";
 
-export function entityId(
-  type: NodeType,
-  label: string,
-  userId?: string,
-): string {
-  return hashedId("entity", `${userId ?? "global"}\0${type}\0${normalize(label)}`);
+interface GraphIdentity {
+  userId?: string | null;
+  sessionId?: string | null;
+}
+
+export function validIdentity(userId: unknown, metadata?: Readonly<Record<string, unknown>>): userId is string {
+  return typeof userId === "string" && Boolean(userId) && userId.trim() === userId
+    && !/[\p{Cc}\p{Cf}]/u.test(userId) && !/^(?:guest|anon|anonymous|unknown)$|^plaios-session:/i.test(userId)
+    && !metadata?.guest && !metadata?.anonymous
+    && (metadata?.userId === undefined || metadata.userId === userId)
+    && (metadata?.ownerId === undefined || metadata.ownerId === userId);
+}
+
+export function belongsTo(node: StoredNode, userId: string): boolean {
+  return node.userId === userId && validIdentity(userId, node.metadata)
+    && (!node.entry || (node.entry.userId === userId && validIdentity(userId, node.entry.metadata)));
+}
+
+export function sameScope(left: GraphIdentity, right: GraphIdentity): boolean {
+  if (left.userId != null || right.userId != null) return left.userId === right.userId;
+
+  return (left.sessionId ?? null) === (right.sessionId ?? null);
+}
+
+export function entityKeys(type: NodeType, label: string, scope: GraphIdentity) {
+  const { userId, sessionId } = scope;
+  const name = normalize(label);
+
+  return {
+    legacy: hashedId("entity", `${userId ?? sessionId ?? "global"}\0${type}\0${name}`),
+    scoped: hashedId("entity", JSON.stringify([userId ?? null, userId ? null : sessionId ?? null, type, name])),
+  };
 }
 
 export function edgeId(
@@ -63,35 +90,80 @@ export function cosine(
   return dot / Math.sqrt(leftNorm * rightNorm);
 }
 
-// Exact channel rewards a contiguous run of meaningful terms (filler stripped),
-// so a single entity name such as "Alessia" still counts as an exact hit.
-export function hybridLexicalScores(
-  query: string,
-  value: string,
-): { exact: number; lexical: number } {
-  const terms = searchTerms(query);
-  if (terms.length === 0) return { exact: 0, lexical: 0 };
+const TAG_CREDIT = 0.5;
+const PREFIX_MIN_LENGTH = 4;
+const PREFIX_CREDIT = 0.5;
+const LENGTH_PIVOT_TOKENS = 150;
 
+interface LexicalMatch {
+  exact: number;
+  credits: number[];
+  lengthFactor: number;
+}
+
+/** Record only the query-term matches. A full vocabulary per candidate would multiply memory use. */
+export function matchTerms(terms: readonly string[], value: string, tags = ""): LexicalMatch {
   const tokens = normalizedTokens(value);
-  const searchable = new Set(tokens);
-  const matches = terms.filter((term) => searchable.has(term));
-  const lexical = matches.length / terms.length;
+  const words = new Set(tokens);
+  const labels = new Set(normalizedTokens(tags));
+  const credits = terms.map((term) => termCredit(term, words) || TAG_CREDIT * termCredit(term, labels));
+  const lengthFactor = tokens.length <= LENGTH_PIVOT_TOKENS
+    ? 1
+    : 1 / (1 + 0.5 * Math.log2(tokens.length / LENGTH_PIVOT_TOKENS));
   let exact = 0;
 
   if (terms.length === 1) {
-    exact = searchable.has(terms[0]!) ? 1 : 0;
-  } else {
-    for (let index = 0; index <= tokens.length - terms.length; index += 1) {
-      if (!terms.every((term, offset) => tokens[index + offset] === term)) continue;
-      exact = 1;
-      break;
-    }
+    exact = words.has(terms[0]!) ? 1 : labels.has(terms[0]!) ? TAG_CREDIT : 0;
+  } else if (terms.length && credits.every((credit) => credit === 1)) {
+    exact = tokens.some((_, index) => terms.every((term, offset) => tokens[index + offset] === term)) ? 1 : 0;
   }
 
-  return { exact, lexical };
+  return { exact, credits, lengthFactor };
 }
 
-function searchTerms(value: string): string[] {
+/** Normalize inverse document frequencies once for this scoped candidate set. */
+export function termWeights(matches: readonly LexicalMatch[]): number[] {
+  const counts = matches[0]?.credits.map(() => 0) ?? [];
+
+  if (counts.length <= 1) return counts.map(() => 1);
+
+  for (const { credits } of matches) {
+    credits.forEach((credit, index) => {
+      if (credit > 0) counts[index]!++;
+    });
+  }
+
+  const weights = counts.map((count) => Math.log1p(matches.length / (1 + count)));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+
+  return weights.map((weight) => weight / total);
+}
+
+export function lexicalScore(match: LexicalMatch, weights: readonly number[]): number {
+  const credit = match.credits.reduce((sum, score, index) => sum + weights[index]! * score, 0);
+
+  return credit * match.lengthFactor;
+}
+
+export function hybridLexicalScores(query: string, value: string, tags = "") {
+  const match = matchTerms(searchTerms(query), value, tags);
+
+  return { exact: match.exact, lexical: lexicalScore(match, termWeights([match])) };
+}
+
+function termCredit(term: string, words: ReadonlySet<string>): number {
+  if (words.has(term)) return 1;
+
+  if (term.length < PREFIX_MIN_LENGTH) return 0;
+
+  for (const word of words) {
+    if (word.startsWith(term)) return PREFIX_CREDIT;
+  }
+
+  return 0;
+}
+
+export function searchTerms(value: string): string[] {
   const tokens = normalizedTokens(value).filter((token) =>
     (token.length >= 3 || SHORT_SEARCH_TERMS.has(token)) &&
     !SEARCH_STOPWORDS.has(token)
@@ -111,8 +183,9 @@ function normalize(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function normalizedTokens(value: string): string[] {
-  return value.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}_'-]+/gu) ?? [];
+// Apostrophes split Italian elisions: "dell'Einaudi" -> "dell", "einaudi".
+export function normalizedTokens(value: string): string[] {
+  return value.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? [];
 }
 
 const SHORT_SEARCH_TERMS = new Set(["ai", "ia"]);
@@ -130,6 +203,16 @@ const SEARCH_STOPWORDS = new Set([
   "sei", "sono", "su", "supplied", "the", "through", "to", "tra", "un",
   "una", "uno", "user", "was", "what", "when", "where", "which", "who",
   "why", "with", "would",
+  // Italian articulated prepositions, possessives and request verbs.
+  "agli", "allo", "col", "coi", "degli", "dello", "negli", "nelle",
+  "nello", "sugli", "sui", "sul", "sulla", "sulle", "sullo", "mio", "mia",
+  "miei", "mie", "tuo", "tua", "tuoi", "tue", "suo", "sua", "suoi", "sue",
+  "dirmi", "dimmi", "riesci", "sapere", "raccontami", "parlami", "ricordi",
+  "fin", "ora", "adesso", "qualcosa", "tutto", "quando", "quanto", "quanti",
+  "quante", "quale", "quali", "avuto", "avere", "essere", "stato", "stata",
+  "era", "ero", "mi", "ti", "ci", "si", "me", "te", "nato", "nata", "andata",
+  "andato", "successo", "fatto", "abbiamo", "sapevi", "detto", "com", "cos",
+  "dov", "dell", "nell", "sull", "all", "dall", "quell",
 ]);
 
 function hashedId(prefix: string, value: string): string {

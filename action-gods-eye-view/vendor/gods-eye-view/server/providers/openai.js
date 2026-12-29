@@ -13,14 +13,19 @@ function openAiRealtimeProxy({
   sourceRoot = defaultSourceRoot,
   annotationGuidance,
   realtime = {},
+  debugLog = true,
 } = {}) {
   function install(middlewares) {
-    middlewares.use('/api/openai/hud-summary', handleHudSummary);
-
-    middlewares.use(
-      '/api/realtime/debug-log',
-      createDebugLogHandler({ sourceRoot }),
+    middlewares.use('/api/openai/hud-summary', (req, res) =>
+      handleHudSummary(req, res, realtime.resolveApiKey),
     );
+
+    if (debugLog) {
+      middlewares.use(
+        '/api/realtime/debug-log',
+        createDebugLogHandler({ sourceRoot }),
+      );
+    }
 
     middlewares.use(
       '/api/realtime/token',

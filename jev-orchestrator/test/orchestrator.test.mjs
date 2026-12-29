@@ -304,10 +304,6 @@ test("remembers a protocol phrase without forcing a remote-computer capability",
       throw new Error("Jev should not be called when remembering a protocol");
     } }),
     memory: {
-      async upsertNode(node) {
-        stored.push(node);
-        return node;
-      },
       async remember(entry) {
         stored.push(entry);
       },
@@ -328,7 +324,10 @@ test("remembers a protocol phrase without forcing a remote-computer capability",
   assert.deepEqual(decision.capabilityIds, []);
   assert.equal(message.metadata.protocolTrigger, "protocollo ragazza in casa");
   assert.match(message.metadata.protocolConfirmation, /protocollo ragazza in casa/);
-  assert.ok(stored.some((item) => item.type === "protocol" && item.label === "protocollo ragazza in casa"));
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].userId, "thomas");
+  assert.equal(stored[0].kind, "procedural");
+  assert.equal(stored[0].metadata.trigger, "protocollo ragazza in casa");
 });
 
 test("expands a remembered protocol and routes the action with Jev", async () => {
@@ -351,11 +350,15 @@ test("expands a remembered protocol and routes the action with Jev", async () =>
       })();
     } }),
     memory: {
-      async listNodes() {
+      async recall({ userId }) {
+        assert.equal(userId, "thomas");
+
         return [{
-          type: "protocol",
-          label: "protocollo ragazza in casa",
-          data: {
+          id: "protocol:protocollo-ragazza-in-casa",
+          userId,
+          kind: "procedural",
+          metadata: {
+            namespace: "protocol",
             trigger: "protocollo ragazza in casa",
             expansion: "imposta le luci del ufficio rosse",
           },
@@ -416,4 +419,29 @@ test("delivers a proactive run to its preferred output without an acknowledgemen
 
   assert.equal(decision.outputChannel, "telegram");
   assert.deepEqual(decision.additionalOutputs, []);
+});
+
+test("guest protocols do not read memory, write it or get a successful confirmation", async () => {
+  const memory = {
+    async remember() { assert.fail("Unexpected write"); },
+    async recall() { assert.fail("Unexpected read"); },
+  };
+  const router = new JevOrhcestatorOrchestrator({
+    memory,
+    capabilityDiscovery: { async discover() { return []; } },
+  });
+  for (const identity of [{ guest: { instructions: "Public" } }, { metadata: { anonymous: true } }, { userId: "guest" }]) {
+    const message = {
+      id: "request",
+      channel: "web",
+      userId: "local",
+      text: 'Ricorda quando dico "inizia" devi aprire le note',
+      createdAt: new Date(),
+      ...identity,
+    };
+    const result = await router.orchestrate(message, [{ channel: "web" }]);
+    assert.deepEqual(result.capabilityIds, []);
+    assert.equal(message.metadata?.protocolRemembered, undefined);
+    assert.match(result.directText, /non posso|non ho/i);
+  }
 });

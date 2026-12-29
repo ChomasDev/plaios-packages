@@ -1,0 +1,11 @@
+@import "@plaios/microfrontend/styles.css";
+
+@source ".";
+
+.approval-center { overflow-wrap: anywhere; }
+
+@media (max-width: 32rem) {
+  .approval-center button { min-height: 2.75rem; }
+  .approval-center [role="group"] { width: 100%; }
+  .approval-center [role="group"] button { flex: 1 1 auto; }
+}

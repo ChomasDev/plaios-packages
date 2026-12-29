@@ -1,6 +1,6 @@
 {
   "name": "@plaios/discovery-memory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "In-memory capability discovery and registry for PLAIOS",
   "keywords": ["plaios", "capability", "discovery", "registry", "memory"],
   "private": false,

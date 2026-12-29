@@ -31,6 +31,8 @@ export function createGraphSchema(): DatabaseStructure {
         indexes: [
           { columns: ["type", "userId"] },
           { columns: ["sessionId", "createdAt"] },
+          { columns: ["userId", "createdAt"] },
+          { columns: ["userId", "kind", "createdAt"] },
         ],
       },
       [TABLES.details]: {
@@ -60,6 +62,22 @@ export function createGraphSchema(): DatabaseStructure {
           { columns: ["sourceId"] },
           { columns: ["targetId"] },
         ],
+      },
+      [TABLES.images]: {
+        primaryKey: "id",
+        columns: {
+          id: required("string"),
+          nodeId: required("string"),
+          file: required("string"),
+          mimeType: required("string"),
+          bytes: required("number", 0),
+          caption: required("string", ""),
+          role: required("string", "reference"),
+          source: required("string", "upload"),
+          metadata: required("json", {}),
+          createdAt: required("datetime"),
+        },
+        indexes: [{ columns: ["nodeId", "role"] }],
       },
     },
   };

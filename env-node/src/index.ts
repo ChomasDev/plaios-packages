@@ -1,7 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { rename, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { Environment } from "@plaios/core";
+import { parseDotenv, updateDotenv } from "./dotenv-file.js";
+import { isEnvironmentKey, isManagedKey, isReservedKey } from "./keys.js";
+
+export { parseDotenv };
 
 export interface EnvironmentVariableDto {
   key: string;
@@ -9,7 +12,7 @@ export interface EnvironmentVariableDto {
   displayValue: string;
   secret: boolean;
   isSet: boolean;
-  source: "process" | "dotenv" | "unset";
+  source: "process" | "dotenv" | "map" | "unset";
 }
 
 export interface EnvironmentMicrofrontendData {
@@ -20,110 +23,281 @@ export interface EnvironmentMicrofrontendData {
   update?: (updates: Record<string, string | null>) => Promise<EnvironmentVariableDto[]>;
 }
 
+// Any variable can back a manifest's secret field, regardless of its name.
+function variableStatus(
+  key: string,
+  value: string | undefined,
+  source: EnvironmentVariableDto["source"],
+): EnvironmentVariableDto {
+  const isSet = Boolean(value);
+
+  return {
+    key,
+    value: "",
+    displayValue: isSet ? "••••" : "Not set",
+    secret: true,
+    isSet,
+    source,
+  };
+}
+
 abstract class BaseEnvironment implements Environment {
   abstract get(key: string): string | undefined;
   abstract getAll(): Record<string, string>;
-  getRequired(key: string): string { const value = this.get(key); if (value === undefined) throw new Error(`Missing required environment variable: ${key}`); return value; }
-  getOrDefault(key: string, fallback: string): string { return this.get(key) ?? fallback; }
-  has(key: string): boolean { return this.get(key) !== undefined; }
+
+  getRequired(key: string): string {
+    const value = this.get(key);
+
+    if (value === undefined) throw new Error("Missing required environment variable: " + key);
+
+    return value;
+  }
+
+  getOrDefault(key: string, fallback: string): string {
+    return this.get(key) ?? fallback;
+  }
+
+  has(key: string): boolean {
+    return this.get(key) !== undefined;
+  }
 }
 
-export interface ProcessEnvironmentOptions { values?: NodeJS.ProcessEnv; }
-export class ProcessEnvironment extends BaseEnvironment {
+export interface ProcessEnvironmentOptions {
+  values?: NodeJS.ProcessEnv;
+}
+
+export class ProcessEnvironment extends BaseEnvironment implements Environment {
   private readonly values: NodeJS.ProcessEnv;
-  constructor(options: ProcessEnvironmentOptions = {}) { super(); this.values = options.values ?? process.env; }
-  get(key: string): string | undefined { return normalizeValue(this.values[key]); }
-  getAll(): Record<string, string> { return toEnvironmentRecord(Object.entries(this.values)); }
-  microfrontendData(): EnvironmentMicrofrontendData { return { source: "process", providerCount: 1, configuredCount: Object.keys(this.getAll()).length, variables: [] }; }
+
+  constructor(options: ProcessEnvironmentOptions = {}) {
+    super();
+    this.values = options.values ?? process.env;
+  }
+
+  get(key: string): string | undefined {
+    if (isReservedKey(key) || !Object.hasOwn(this.values, key)) return undefined;
+
+    return normalizeValue(this.values[key]);
+  }
+
+  getAll(): Record<string, string> {
+    return toEnvironmentRecord(Object.entries(this.values));
+  }
+
+  microfrontendData(): EnvironmentMicrofrontendData {
+    return {
+      source: "process",
+      providerCount: 1,
+      configuredCount: Object.keys(this.getAll()).length,
+      variables: [],
+    };
+  }
 }
 
-export interface DotenvEnvironmentOptions { filePath?: string; exampleFilePath?: string; required?: boolean; cwd?: string; }
-export class DotenvEnvironment extends BaseEnvironment {
+export interface DotenvEnvironmentOptions {
+  filePath?: string;
+  exampleFilePath?: string;
+  required?: boolean;
+  cwd?: string;
+}
+
+export class DotenvEnvironment extends BaseEnvironment implements Environment {
   private readonly filePath: string;
   private readonly exampleFilePath: string;
   private values = new Map<string, string>();
+
   constructor(options: DotenvEnvironmentOptions = {}) {
     super();
     const cwd = options.cwd ?? process.cwd();
-    this.filePath = resolveFrom(cwd, options.filePath ?? ".env");
-    this.exampleFilePath = resolveFrom(cwd, options.exampleFilePath ?? ".env.example");
-    if (!existsSync(this.filePath)) { if (options.required) throw new Error(`Environment file not found: ${this.filePath}`); return; }
+    this.filePath = resolve(cwd, options.filePath ?? ".env");
+    this.exampleFilePath = resolve(cwd, options.exampleFilePath ?? ".env.example");
+
+    if (!existsSync(this.filePath)) {
+      if (options.required) throw new Error("Environment file not found: " + this.filePath);
+
+      return;
+    }
+
     this.values = parseDotenv(readFileSync(this.filePath, "utf8"));
   }
-  get(key: string): string | undefined { return normalizeValue(this.values.get(key)); }
-  getAll(): Record<string, string> { return toEnvironmentRecord(this.values); }
-  microfrontendData(): EnvironmentMicrofrontendData {
-    const data = () => this.safeVariables();
-    return { source: "dotenv", providerCount: 1, configuredCount: data().filter(({ isSet }) => isSet).length, variables: data(), update: async (updates) => { await this.updateAllowed(updates); return data(); } };
+
+  get(key: string): string | undefined {
+    return isReservedKey(key) ? undefined : normalizeValue(this.values.get(key));
   }
+
+  getAll(): Record<string, string> {
+    return toEnvironmentRecord(this.values);
+  }
+
+  microfrontendData(): EnvironmentMicrofrontendData {
+    const variables = this.safeVariables();
+
+    return {
+      source: "dotenv",
+      providerCount: 1,
+      configuredCount: variables.filter(({ isSet }) => isSet).length,
+      variables,
+      update: async (updates) => {
+        const changes = this.validateChanges(updates);
+
+        if (changes.size) this.values = await updateDotenv(this.filePath, changes);
+
+        return this.safeVariables();
+      },
+    };
+  }
+
   private safeVariables(): EnvironmentVariableDto[] {
-    const example = existsSync(this.exampleFilePath) ? parseDotenv(readFileSync(this.exampleFilePath, "utf8")) : new Map<string, string>();
-    const keys = [...new Set([...example.keys(), ...this.values.keys()])].sort();
-    return keys.map((key) => {
-      const processValue = process.env[key];
-      const dotenvValue = this.values.get(key);
-      const raw = processValue ?? dotenvValue ?? "";
-      const secret = isSecretKey(key);
-      return { key, value: secret ? "" : raw, displayValue: secret ? maskSecret(raw) : raw, secret, isSet: raw !== "", source: processValue !== undefined ? "process" : dotenvValue !== undefined ? "dotenv" : "unset" };
+    const example = existsSync(this.exampleFilePath)
+      ? parseDotenv(readFileSync(this.exampleFilePath, "utf8"))
+      : new Map<string, string>();
+    const keys = new Set([...example.keys(), ...this.values.keys()]);
+
+    return [...keys].filter(isManagedKey).sort().map((key) => {
+      if (Object.hasOwn(process.env, key)) return variableStatus(key, process.env[key], "process");
+
+      const value = this.values.get(key);
+
+      return variableStatus(key, value, value === undefined ? "unset" : "dotenv");
     });
   }
-  private async updateAllowed(updates: Record<string, string | null>): Promise<void> {
-    const variables = this.safeVariables();
-    const sources = new Map(variables.map((variable) => [variable.key, variable]));
+
+  private validateChanges(updates: Record<string, string | null>): Map<string, string | null> {
+    if (!updates || typeof updates !== "object" || Array.isArray(updates)) {
+      throw new Error("Invalid environment updates");
+    }
+
+    const changes = new Map<string, string | null>();
+
     for (const [rawKey, value] of Object.entries(updates)) {
       const key = rawKey.trim();
-      if (!isEnvironmentKey(key)) throw new Error(`Invalid environment variable name: ${rawKey}`);
-      const variable = sources.get(key);
-      if (variable?.source === "process" || process.env[key] !== undefined) {
-        throw new Error(`${key} is supplied by the process environment and is read-only`);
+      assertNotReserved(key);
+
+      if (!isEnvironmentKey(key)) throw new Error("Invalid environment variable name");
+
+      if (Object.hasOwn(process.env, key)) {
+        throw new Error(key + " is supplied by the process environment and is read-only");
       }
-      if (value === null) this.values.delete(key);
-      else if (value !== "" || !isSecretKey(key)) this.values.set(key, value);
+
+      if (value !== null && typeof value !== "string") {
+        throw new Error("Invalid value for environment variable: " + key);
+      }
+
+      if (value !== null && !value.trim()) continue;
+
+      changes.set(key, value);
     }
-    const output = [...this.values.entries()].map(([key, value]) => `${key}=${quoteEnv(value)}`).join("\n");
-    const temporary = `${this.filePath}.agent-os-tmp`;
-    await writeFile(temporary, output ? `${output}\n` : "", { encoding: "utf8", mode: 0o600 });
-    await rename(temporary, this.filePath);
+
+    return changes;
   }
 }
 
-export class MapEnvironment extends BaseEnvironment {
+export class MapEnvironment extends BaseEnvironment implements Environment {
   private readonly values: Map<string, string>;
-  constructor(options: Readonly<Record<string, string>> | { values?: Readonly<Record<string, string>> } = {}) { super(); const values = "values" in options && typeof options.values === "object" ? options.values ?? {} : options as Readonly<Record<string, string>>; this.values = new Map(Object.entries(values)); }
-  get(key: string): string | undefined { return normalizeValue(this.values.get(key)); }
-  getAll(): Record<string, string> { return toEnvironmentRecord(this.values); }
-  set(key: string, value: string): void { this.values.set(key, value); }
-  delete(key: string): void { this.values.delete(key); }
-  microfrontendData(): EnvironmentMicrofrontendData { return { source: "map", providerCount: 1, configuredCount: this.values.size, variables: [...this.values].map(([key, value]) => ({ key, value, displayValue: value, secret: false, isSet: value !== "", source: "dotenv" })) }; }
+
+  constructor(options: Readonly<Record<string, string>> | { values?: Readonly<Record<string, string>> } = {}) {
+    super();
+    const values = "values" in options && typeof options.values === "object"
+      ? options.values ?? {}
+      : options as Readonly<Record<string, string>>;
+
+    this.values = new Map(Object.entries(values).filter(([key]) => !isReservedKey(key)));
+  }
+
+  get(key: string): string | undefined {
+    return normalizeValue(this.values.get(key));
+  }
+
+  getAll(): Record<string, string> {
+    return toEnvironmentRecord(this.values);
+  }
+
+  set(key: string, value: string): void {
+    assertNotReserved(key);
+    this.values.set(key, value);
+  }
+
+  delete(key: string): void {
+    assertNotReserved(key);
+    this.values.delete(key);
+  }
+
+  microfrontendData(): EnvironmentMicrofrontendData {
+    const variables = [...this.values]
+      .filter(([key]) => isManagedKey(key))
+      .map(([key, value]) => variableStatus(key, value, "map"));
+
+    return {
+      source: "map",
+      providerCount: 1,
+      configuredCount: variables.filter(({ isSet }) => isSet).length,
+      variables,
+    };
+  }
 }
 
-export interface CompositeEnvironmentOptions { providers?: readonly Environment[]; cwd?: string; filePath?: string; exampleFilePath?: string; }
-export class CompositeEnvironment extends BaseEnvironment {
+export interface CompositeEnvironmentOptions extends DotenvEnvironmentOptions {
+  providers?: readonly Environment[];
+}
+
+export class CompositeEnvironment extends BaseEnvironment implements Environment {
   private readonly providers: readonly Environment[];
+
   constructor(options: CompositeEnvironmentOptions = {}) {
     super();
     this.providers = options.providers ?? [new ProcessEnvironment(), new DotenvEnvironment(options)];
+
     if (this.providers.length === 0) throw new Error("CompositeEnvironment requires at least one provider");
   }
-  get(key: string): string | undefined { for (const provider of this.providers) { const value = provider.get(key); if (value !== undefined) return value; } return undefined; }
-  getAll(): Record<string, string> { const values: Record<string, string> = {}; for (let index = this.providers.length - 1; index >= 0; index -= 1) Object.assign(values, this.providers[index]?.getAll()); return values; }
+
+  get(key: string): string | undefined {
+    if (isReservedKey(key)) return undefined;
+
+    for (const provider of this.providers) {
+      const value = provider.get(key);
+
+      if (value !== undefined) return value;
+    }
+
+    return undefined;
+  }
+
+  getAll(): Record<string, string> {
+    const entries = [...this.providers].reverse().flatMap((provider) => Object.entries(provider.getAll()));
+
+    return toEnvironmentRecord(entries);
+  }
+
   microfrontendData(): EnvironmentMicrofrontendData {
-    const managed = this.providers.find((provider) => provider instanceof DotenvEnvironment) as DotenvEnvironment | undefined;
+    const managed = this.providers.find((provider) => provider instanceof DotenvEnvironment);
     const data = managed?.microfrontendData();
-    return { source: "composite", providerCount: this.providers.length, configuredCount: Object.keys(this.getAll()).length, variables: data?.variables ?? [], ...(data?.update ? { update: data.update } : {}) };
+
+    return {
+      source: "composite",
+      providerCount: this.providers.length,
+      configuredCount: Object.keys(this.getAll()).length,
+      variables: data?.variables ?? [],
+      ...(data?.update ? { update: data.update } : {}),
+    };
   }
 }
 
-export function parseDotenv(contents: string): Map<string, string> {
-  const values = new Map<string, string>();
-  for (const rawLine of contents.split(/\r?\n/)) { const line = rawLine.trim(); if (!line || line.startsWith("#")) continue; const separator = line.indexOf("="); if (separator <= 0) continue; const key = line.slice(0, separator).trim(); let value = line.slice(separator + 1).trim(); if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1); values.set(key, value); }
-  return values;
+function assertNotReserved(key: string): void {
+  if (isReservedKey(key)) throw new Error("This environment key is reserved for the host");
 }
 
-function resolveFrom(cwd: string, path: string): string { return isAbsolute(path) ? path : resolve(cwd, path); }
-function normalizeValue(value: string | undefined): string | undefined { return value === undefined || value === "" ? undefined : value; }
-function toEnvironmentRecord(entries: Iterable<readonly [string, string | undefined]>): Record<string, string> { const values: Record<string, string> = {}; for (const [key, raw] of entries) { const value = normalizeValue(raw); if (value !== undefined) values[key] = value; } return values; }
-function isEnvironmentKey(key: string): boolean { return /^[A-Za-z_][A-Za-z0-9_]*$/.test(key); }
-function isSecretKey(key: string): boolean { return /(?:TOKEN|SECRET|PASSWORD|PASS|API_KEY|PRIVATE_KEY|CREDENTIAL|AUTH|COOKIE)/i.test(key); }
-function maskSecret(value: string): string { if (!value) return "Not set"; return value.length <= 4 ? "••••" : `${value.slice(0, 2)}${"•".repeat(Math.min(10, value.length - 4))}${value.slice(-2)}`; }
-function quoteEnv(value: string): string { return /^[A-Za-z0-9_./:@+-]*$/.test(value) ? value : JSON.stringify(value); }
+function normalizeValue(value: string | undefined): string | undefined {
+  return value === "" ? undefined : value;
+}
+
+function toEnvironmentRecord(entries: Iterable<readonly [string, string | undefined]>): Record<string, string> {
+  const variables: [string, string][] = [];
+
+  for (const [key, raw] of entries) {
+    const value = normalizeValue(raw);
+
+    if (value !== undefined && !isReservedKey(key)) variables.push([key, value]);
+  }
+
+  return Object.fromEntries(variables);
+}

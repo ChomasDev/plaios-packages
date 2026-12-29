@@ -1,5 +1,5 @@
+import { createRequire } from 'node:module';
 import { applicationHtmlPlugin } from './application-html.js';
-import cesium from 'vite-plugin-cesium';
 
 /** Build browser assets with explicit inputs; never load environment or providers. */
 export function createBrowserViteConfig({
@@ -14,8 +14,13 @@ export function createBrowserViteConfig({
   host = 'localhost',
   port = 4173,
 } = {}) {
+  // The PLAIOS embedded surface renders with Mapbox. Only standalone needs Cesium assets.
+  const renderer = embedded
+    ? []
+    : [createRequire(import.meta.url)('vite-plugin-cesium').default(cesiumOptions)];
+
   return {
-    plugins: [cesium(cesiumOptions), applicationHtmlPlugin(), ...plugins],
+    plugins: [...renderer, applicationHtmlPlugin(), ...plugins],
     ...(publicDir === undefined ? {} : { publicDir }),
     server: {
       host: host || 'localhost',

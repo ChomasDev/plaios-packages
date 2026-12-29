@@ -1,1 +1,2 @@
 @import "@plaios/microfrontend/styles.css";
+@source "../dist/src/web.js";
