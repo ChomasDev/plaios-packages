@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: jev-orchestrator
 name: Orchestratore Jev
-version: 0.2.1
+version: 0.2.2
 description: TypeSafe Jev router that selects capabilities and output channels
 interfaces:
   - id: jev-orchestrator.orchestrator

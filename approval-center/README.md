@@ -8,7 +8,7 @@ Add the following component alongside the runtime's persistent database provider
 
 ```yaml
 - package: "@plaios/approval-center"
-  version: 0.1.1
+  version: 0.1.2
   interface: approval-center.approvals
   instanceId: approvals:main
   config:

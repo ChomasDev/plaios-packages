@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type {
   Capability, CapabilityExecutionContext, CapabilityResult, Database, DatabaseRecord,
-  DatabaseStructure, EventBus, HomeContext, HomeContributor, HomeItem, InputInterface, InputListener, MainContext, MainContributor, MainSummary,
+  DatabaseStructure, Environment, EventBus, HomeContext, HomeContributor, HomeItem, HomeOverview, InputInterface, InputListener, MainContext, MainContributor, MainSummary,
 } from "@plaios/core/domain";
+import { cliToken } from "./cli-token.js";
 import { compareRuns, fetchRuns, GitHubError, target } from "./github.js";
 import {
   docs, manifest, maxMinutes, maxWatches, minMinutes, validFields,
   type Change, type GuardianInput, type GuardianOutput, type RepositoryWatch,
 } from "./manifest.js";
+import { overviewOf } from "./overview.js";
 import { italianReview, reviewDraft, runUrl } from "./review.js";
 
 export type { Change, GuardianInput, GuardianOutput, RepositoryWatch, WorkflowRun } from "./manifest.js";
@@ -18,8 +20,12 @@ export interface GitHubGuardianOptions {
   events?: EventBus;
   outputChannel?: string;
   token?: string;
+  /** Without a token, uses the login of the GitHub CLI on this machine. */
+  githubCli?: boolean;
+  env?: Pick<Environment, "get">;
   intervalMinutes?: number;
   fetch?: typeof fetch;
+  readCliToken?: () => Promise<string>;
 }
 
 type Watch = RepositoryWatch & { etag: string | null };
@@ -108,6 +114,7 @@ export class GitHubGuardian implements InputInterface, Capability<GuardianInput,
   private readonly outputChannel: string;
   private readonly ownerId: string;
   readonly #token?: string;
+  private readonly readCliToken?: () => Promise<string>;
   private readonly requestGitHub: typeof fetch;
   private readonly defaultMinutes: number;
   private ready?: Promise<void>;
@@ -135,6 +142,8 @@ export class GitHubGuardian implements InputInterface, Capability<GuardianInput,
     if (this.#token && !/^[!-~]{1,2048}$/.test(this.#token)) {
       throw new Error("Invalid GitHub token.");
     }
+
+    if (options.githubCli === true) this.readCliToken = options.readCliToken ?? (() => cliToken(options.env));
 
     this.defaultMinutes = schedule(options.intervalMinutes ?? 0, false).intervalMinutes;
   }
@@ -306,7 +315,8 @@ export class GitHubGuardian implements InputInterface, Capability<GuardianInput,
 
     let response;
     try {
-      response = await fetchRuns(watch, this.requestGitHub, this.#token, signal);
+      const token = this.#token ?? await this.readCliToken?.();
+      response = await fetchRuns(watch, this.requestGitHub, token, signal);
     } catch (error) {
       if (signal.aborted) return failure("ABORTED", "Check cancelled.");
 
@@ -462,6 +472,14 @@ export class GitHubGuardian implements InputInterface, Capability<GuardianInput,
           ...(failed ? { prompt: italianReview(watch.repository, run.id) } : {}),
         };
       }));
+  }
+
+  async homeOverview({ userId, signal }: HomeContext): Promise<HomeOverview | undefined> {
+    if (!this.ownerId || userId !== this.ownerId || signal?.aborted) return;
+
+    const { watches } = await this.read();
+
+    return overviewOf(watches);
   }
 
   private async snapshot() {

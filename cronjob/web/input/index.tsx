@@ -20,8 +20,10 @@ import type { CronData, Cronjob } from "./types.js";
 type Draft = { source?: Cronjob; isCopy?: boolean };
 
 export default function CronjobInputSurface({ component, data, onSaveConfig }: MicrofrontendProps<CronData>) {
-  // Deep link from chat: #component/<instance>?job=<id> opens that job.
-  const focusId = new URLSearchParams(location.hash.split("?")[1] ?? "").get("job") ?? undefined;
+  // Deep links: ?job=<id> opens that automation, ?edit=<id> its form.
+  const query = new URLSearchParams(location.hash.split("?")[1] ?? "");
+  const focusId = query.get("job") ?? undefined;
+  const editId = query.get("edit") ?? undefined;
   const [snapshot, setSnapshot] = useState(data);
   const [openId, setOpenId] = useState(focusId);
   const [draft, setDraft] = useState<Draft>();
@@ -32,6 +34,12 @@ export default function CronjobInputSurface({ component, data, onSaveConfig }: M
   const actions = data?.actions;
 
   useEffect(() => setSnapshot(data), [data]);
+
+  const edited = data?.jobs.find(({ id }) => id === editId);
+  useEffect(() => {
+    if (edited) setDraft({ source: edited });
+    // Only the address asks for the form: fresh data must not open it again.
+  }, [editId, edited?.id]);
 
   useEffect(() => {
     if (!focusId) return;

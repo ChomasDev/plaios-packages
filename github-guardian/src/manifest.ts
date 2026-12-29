@@ -23,6 +23,8 @@ export interface WorkflowRun {
   name: string;
   branch: string;
   conclusion: "success" | "failure" | "timed_out" | "startup_failure" | "action_required";
+  /** When it ended. Runs saved by older versions lack it. */
+  at?: string;
 }
 
 export interface Change {

@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: skill-learning
 name: Procedure apprese
-version: 0.1.1
+version: 0.1.2
 description: Review suggested procedures from repeated tool sequences and user corrections
 interfaces:
   - id: skill-learning.context

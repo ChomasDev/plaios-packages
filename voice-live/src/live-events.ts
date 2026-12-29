@@ -186,6 +186,9 @@ export class LiveEvents {
 
       for (const request of result.windows ?? []) this.ui.window?.(request);
 
+      const isDone = !result.agent || this.ui.agent?.(result.agent);
+      if (!isDone) return this.comment(id, "There is no agent to show, and none was started. Offer to start one.");
+
       if (result.approval) this.ui.push({ role: "tool", text: result.answer });
 
       this.comment(id, result.answer || "No result was confirmed. Tell the user.");

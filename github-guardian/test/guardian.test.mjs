@@ -416,3 +416,45 @@ test("a failure and recovery between polls are retained without replaying the in
   assert.equal(events.length, 1);
   assert.deepEqual(events[0].data, { watchId: watch.id, failures: 1, recoveries: 1 });
 });
+
+test("without a token the opted-in CLI login is read at each check and never kept", async (t) => {
+  let reads = 0;
+  const readCliToken = async () => `cli-secret-${++reads}`;
+  const { guardian, create, calls, responses } = fixture(t, { githubCli: true, readCliToken });
+  const { watch } = await ok(guardian, { action: "add", ...sample });
+
+  responses.push(runs([run(1, "success")]), runs([run(1, "success")]));
+  await ok(guardian, { action: "check", id: watch.id });
+  await ok(guardian, { action: "check", id: watch.id });
+  assert.deepEqual(calls.map(({ init }) => init.headers.get("authorization")), ["Bearer cli-secret-1", "Bearer cli-secret-2"]);
+  assert.doesNotMatch(JSON.stringify(await guardian.microfrontendData()), /cli-secret/);
+
+  const other = create({ githubCli: false });
+  t.after(() => other.close());
+  responses.push(runs([]));
+  await other.execute({ action: "check", id: watch.id }, owner);
+  assert.equal(calls.at(-1).init.headers.get("authorization"), null);
+  assert.equal(reads, 2);
+});
+
+test("the home lists broken workflows first and links to the run", async (t) => {
+  const { guardian, responses } = fixture(t);
+  assert.equal(await guardian.homeOverview(owner), undefined);
+
+  const good = await ok(guardian, { action: "add", repository: "acme/good", branch: "main" });
+  assert.deepEqual((await guardian.homeOverview(owner)).items[0], { id: good.watch.id, title: "good", status: "idle", detail: "Ancora nessuna esecuzione" });
+
+  const broken = await ok(guardian, { action: "add", repository: "acme/broken", branch: "main" });
+  const main = { head_branch: "main", updated_at: "2026-10-08T09:00:00Z" };
+  responses.push(runs([run(1, "success", { ...main, name: "Release" })]), runs([run(3, "failure", main), run(2, "timed_out", { ...main, workflow_id: 8 })]));
+  await ok(guardian, { action: "check", id: good.watch.id });
+  await ok(guardian, { action: "check", id: broken.watch.id });
+
+  const overview = await guardian.homeOverview(owner);
+  assert.equal(overview.value, "1 da guardare");
+  assert.deepEqual(overview.items, [
+    { id: broken.watch.id, title: "broken", status: "attention", detail: "CI e un altro non riuscito su main", at: main.updated_at, url: "https://github.com/acme/broken/actions/runs/3" },
+    { id: good.watch.id, title: "good", status: "ok", detail: "Release su main", at: main.updated_at, url: "https://github.com/acme/good/actions/runs/1" },
+  ]);
+  assert.equal(await guardian.homeOverview({ userId: "bob" }), undefined);
+});

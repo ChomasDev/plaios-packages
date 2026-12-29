@@ -196,17 +196,17 @@ test("prices mixed models once, keeps per-model coverage and discards nested con
   assert.doesNotMatch(JSON.stringify(stored), /secret-|prompt|metadata/);
 });
 
-test("unpriced or incomplete portions exclude the entire turn but keep known per-model amounts", async (t) => {
+test("a turn with a model of unknown price counts what is known and stays marked as partial", async (t) => {
   const { plugin, events } = fixture(t);
   await events.publish({ data: detailed });
   const { actions } = await plugin.microfrontendData();
   const { report } = await actions.save(settings, "month");
-  assert.equal(report.totals.estimatedCostUsd, null);
+  assert.equal(report.totals.estimatedCostUsd, 0.0026);
   assert.equal(report.totals.incompleteTurns, 0);
   assert.equal(report.totals.unpricedTurns, 1);
   assert.equal(report.models.find((m) => m.model === turn.model).estimatedCostUsd, 0.0026);
   assert.equal(report.models.find((m) => m.model === "large").estimatedCostUsd, null);
-  assert.equal(report.month.estimatedCostUsd, null);
+  assert.equal(report.month.estimatedCostUsd, 0.0026);
 
   const partial = structuredClone(detailed);
   partial.modelUsage[0].incomplete = true;
@@ -218,7 +218,7 @@ test("unpriced or incomplete portions exclude the entire turn but keep known per
     ],
   } });
   const all = (await actions.save(allRates, "month")).report;
-  assert.equal(all.totals.estimatedCostUsd, 0.0046);
+  assert.equal(all.totals.estimatedCostUsd, 0.0096);
   assert.equal(all.totals.unpricedTurns, 2);
   assert.equal(all.totals.incompleteTurns, 2);
   assert.equal(all.totals.inputTokens, 3000);
@@ -231,6 +231,31 @@ test("unpriced or incomplete portions exclude the entire turn but keep known per
   assert.match(page, /più modelli/);
   assert.match(page, /Conteggi incompleti/);
   assert.doesNotMatch(page, />multiple</);
+});
+
+test("the provider's price is used until the owner sets a rate, and a partial one is dropped", async (t) => {
+  const { events, plugin } = fixture(t);
+  const cached = { model: turn.model, calls: 1, inputTokens: 500, outputTokens: 100, costUsd: 0.0004, estimated: false, incomplete: false };
+  const router = { model: "router", calls: 1, inputTokens: 500, outputTokens: 150, estimated: false, incomplete: false };
+  const publish = (...modelUsage) => events.publish({ data: { ...turn, model: "multiple", modelUsage } });
+
+  await publish(cached, router);
+  assert.equal((await read(plugin)).totals.estimatedCostUsd, 0.0004);
+  const partial = await plugin.homeOverview(owner);
+  assert.equal(partial.title, "Costi");
+  assert.match(partial.value, /^almeno 0,00/);
+  assert.match(partial.detail, /listino, oggi/);
+  assert.equal(partial.trend.length, 30);
+  assert.equal(partial.trend.at(-1).value, 0.0004);
+  assert.match(partial.trend.at(-1).text, /^5 luglio, .*1 richiesta$/);
+  assert.equal(await plugin.homeOverview({ userId: "" }), undefined);
+
+  const { actions } = await plugin.microfrontendData();
+  assert.equal((await actions.save(settings, "today")).report.totals.estimatedCostUsd, 0.0014);
+
+  await actions.save({ ...settings, rates: [] }, "today");
+  await publish(cached, { ...cached, inputTokens: 500, outputTokens: 150, costUsd: undefined });
+  assert.equal((await read(plugin)).totals.estimatedCostUsd, 0.0004);
 });
 
 test("malformed breakdowns preserve counters but cannot be billed at a stale top-level rate", async (t) => {
@@ -420,7 +445,7 @@ test("renders a live dashboard and the owner setup state without browser globals
   assert.match(html, /Non disponibile/);
   assert.match(html, /Cronologia/);
   assert.match(html, /Soglie mensili/);
-  assert.match(html, /nessuna tariffa/i);
+  assert.match(html, /manca il prezzo di almeno un modello/i);
   assert.match(html, /5 lug 2026 UTC/);
   assert.match(html, /05\/07/);
   assert.doesNotMatch(html, /Unpriced|Monthly|Estimated cost/);

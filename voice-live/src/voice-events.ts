@@ -1,4 +1,5 @@
 import type { CapabilityResult } from "@plaios/core/domain";
+import { AGENT_TOOL, agentRequest, type AgentRequest } from "./agent-tool.js";
 import type { VoiceBridge } from "./session.js";
 import { WINDOW_TOOL, type WindowRequest } from "./window-tool.js";
 
@@ -13,6 +14,8 @@ export interface VoiceOutput {
   hear?(line: VoiceLine): void;
   /** Opens or closes an app on the page. False when it cannot. */
   window?(request: WindowRequest): boolean;
+  /** Starts an agent on the page or shows the latest one. False when it cannot. */
+  agent?(request: AgentRequest): boolean;
   send(event: Record<string, unknown>): void;
   error(message: string): void;
 }
@@ -194,6 +197,14 @@ export class VoiceEvents {
         return this.ui.window?.(args as WindowRequest)
           ? { success: true, data: null }
           : { success: false, error: { code: "UNKNOWN_APP", message: "This app cannot be opened here." } };
+      }
+
+      if (name === AGENT_TOOL) {
+        const request = agentRequest(args);
+
+        return request && this.ui.agent?.(request)
+          ? { success: true, data: null }
+          : { success: false, error: { code: "NO_AGENT", message: "No agent was started or shown." } };
       }
 
       this.ui.push({ role: "tool", text: name });

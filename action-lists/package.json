@@ -1,6 +1,6 @@
 {
   "name": "@plaios/action-lists",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Personal shopping lists, to-dos and ideas saved across conversations",
   "keywords": ["plaios", "capability", "action", "lists", "shopping", "todo", "checklist"],
   "plaios": {

@@ -2,10 +2,14 @@ import type { SDKMessage, SDKResultMessage, SDKUserMessage } from "@anthropic-ai
 import type { AIProcessOptions, ModelUsage } from "@plaios/core";
 
 type UserContent = SDKUserMessage["message"]["content"];
-type Counts = { inputTokens: number; outputTokens: number };
+type Counts = { inputTokens: number; outputTokens: number; costUsd?: number };
 
 function count(value: number | undefined): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function price(value: number | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 function modelId(value: string): string {
@@ -36,7 +40,9 @@ function totals(result?: SDKResultMessage): Map<string, Counts> | undefined {
 
     if (inputTokens === undefined || !count(usage?.outputTokens)) return;
 
-    models.set(model, { inputTokens, outputTokens: usage.outputTokens });
+    // Cached input is most of a turn and costs a fraction of the list price: only the SDK can price it.
+    const costUsd = price(usage.costUSD) ? usage.costUSD : undefined;
+    models.set(model, { inputTokens, outputTokens: usage.outputTokens, costUsd });
   }
 
   return models.size ? models : undefined;
@@ -125,10 +131,13 @@ function usageForTurn(
       const outputTokens = total.outputTokens - (prior?.outputTokens ?? 0);
       if (inputTokens < 0 || outputTokens < 0 || (prior && !inputTokens && !outputTokens)) continue;
 
+      const costUsd = prior ? Number(total.costUsd) - Number(prior.costUsd) : total.costUsd;
+
       reports.push({
         model: modelId(id),
         inputTokens,
         outputTokens,
+        ...(price(costUsd) ? { costUsd } : {}),
         estimated: false,
         calls: 0,
       });

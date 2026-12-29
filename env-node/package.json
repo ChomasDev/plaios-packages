@@ -1,6 +1,6 @@
 {
   "name": "@plaios/env-node",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Process, dotenv, map, and composite environment adapters for PLAIOS",
   "keywords": ["plaios", "capability", "environment", "dotenv", "config"],
   "private": false,

@@ -1,6 +1,6 @@
 {
   "name": "@plaios/voice-live",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Live voice input with OpenAI Realtime or GPT-Live, owner-scoped tools and display routing",
   "keywords": ["plaios", "voice", "realtime", "openai", "input"],
   "private": false,

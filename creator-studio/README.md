@@ -8,7 +8,7 @@ Add **Creator Studio** in setup or include this entry in the host's component li
 
 ```yaml
 - package: "@plaios/creator-studio"
-  version: 0.1.1
+  version: 0.1.2
   interface: creator-studio.action
   instanceId: action:creator-studio
 ```

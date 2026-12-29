@@ -1,6 +1,6 @@
 {
   "name": "@plaios/memory-graph",
-  "version": "0.5.2-main.1",
+  "version": "0.5.2-main.2",
   "description": "Weighted, decaying, vector-ranked graph memory capability for PLAIOS",
   "keywords": [
     "plaios",

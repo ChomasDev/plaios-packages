@@ -1,6 +1,6 @@
 # Agent Budget
 
-`@plaios/agent-budget` 0.1.1 adds a private usage dashboard, a read-only agent tool and a Main summary. It works locally with the host's scoped database and event bus.
+`@plaios/agent-budget` 0.1.2 adds a private usage dashboard, a read-only agent tool and a Main summary. It works locally with the host's scoped database and event bus.
 
 ## Enable the plugin
 
@@ -8,7 +8,7 @@ Add the following component to a PLAIOS host that provides `database` and `event
 
 ```yaml
 - package: "@plaios/agent-budget"
-  version: 0.1.1
+  version: 0.1.2
   interface: agent-budget.action
   instanceId: action:agent-budget
   config:
@@ -23,7 +23,7 @@ Ask “Quanto ho speso questo mese?” or call `read_agent_budget` (`agent-budge
 
 - **History** shows active days. Turn metrics include latency, model and tool calls, input and output tokens, channel, model and tier. Each phase averages only measured samples. Turns that end before routing or model selection still count toward totals.
 - **Plugin performance** counts completed and failed calls by capability ID. A completed call with `ok: false` counts as a failure. The table shows average duration and the 95th percentile using nearest rank.
-- **Model rates** start empty. Enter the exact model ID and both USD prices per million tokens, with up to six decimal places. Changing a rate reprices retained history. Explicit zero means free. A missing rate or either missing token count excludes that turn from the cost estimate. A completely unpriced period has `estimatedCostUsd: null`.
+- **Prices** come from the provider when it reports them (`costUsd` on each model row, list price with cache discounts included). Claude Code does. For other models, or to use your own contract, enter a rate: the exact model ID and both USD prices per million tokens, with up to six decimal places. A rate wins over the reported price and reprices retained history. Explicit zero means free. A model with neither, or with a missing token count, adds nothing to the estimate. A completely unpriced period has `estimatedCostUsd: null`.
 - **Coverage** appears in `estimatedTurns`, `incompleteTurns` and `unpricedTurns`. Token totals include the counts supplied by the host, including estimates. Cost estimates use integer arithmetic before conversion to USD. They do not represent provider invoices.
 - **Monthly thresholds** for tokens and estimated USD are optional. Reaching either raises an alert in the report, dashboard and Main. Leave the field empty to disable that alert. The plugin never blocks requests or sends notifications.
 
@@ -52,7 +52,7 @@ The following example uses two models in one turn.
 }
 ```
 
-At sample input/output rates of 2/4 USD per million for `small` and 10/20 for `large`, the turn costs 0.0026 + 0.0020 = 0.0046 USD. The totals include three model calls, one tool call and a single turn. If either rate is missing or a call lacks counters (for example, an unmetered System 1 routing call), the whole turn is excluded from daily, period and monthly costs. The dashboard still displays the known token counts and any individual model estimates. A partial estimate covers only fully priced turns.
+At sample input/output rates of 2/4 USD per million for `small` and 10/20 for `large`, the turn costs 0.0026 + 0.0020 = 0.0046 USD. The totals include three model calls, one tool call and a single turn. If one model has no price or a call lacks counters (for example, an unmetered System 1 routing call), the turn counts the other models and adds one to `unpricedTurns`: the estimate is then a lower bound, labelled as partial.
 
 - `models` groups by exact model ID across tiers. A turn contributes once to each participating model. The tier is `null` for mixed turns or inconsistent routes. Tool calls on mixed turns remain in overall totals because the event does not attribute tools to individual models. Avoid summing model rows to reconstruct totals.
 - The host emits up to 32 named models and groups overflow or unsafe identifiers under `unknown`. The identifiers `unknown`, `multiple` and `none` cannot be priced. The budget accepts at most 64 rows per turn, merges duplicate model IDs and checks the sums against the top-level counters. Invalid breakdowns keep the turn totals and timing, with no attributed cost.

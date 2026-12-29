@@ -83,6 +83,12 @@ in its own window. The titles of the installed apps reach the voice model as the
 choices of the `plaios_window` tool. With Realtime the browser runs that tool. With
 GPT-Live the delegated answer carries the windows to open.
 
+A page with agents also gives the model `plaios_agent`. `start` hands the page one
+self-contained task and `show` opens the latest agent. The agent is a conversation of
+that page, so it goes on when the user speaks again or hangs up. Requests that stay in
+the call still stop at the next sentence. The host's own sub-agents are left out of
+such a call, because they would stop too.
+
 The host injects `ownerId` and a protected `CapabilityCatalog` through the
 required `discovery` service. `memory`, `system2` and `env` are optional.
 A missing or anonymous owner allows audio conversation only. The previous

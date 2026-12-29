@@ -40,7 +40,7 @@ export async function processWithUsage(
     if (!count(usage.calls)) return;
 
     reported = true;
-    const { inputTokens, outputTokens } = usage;
+    const { inputTokens, outputTokens, costUsd } = usage;
 
     onUsage({
       model: modelId(usage.model) ?? selectedModel,
@@ -48,6 +48,7 @@ export async function processWithUsage(
       estimated: usage.estimated !== false || !count(inputTokens) || !count(outputTokens),
       ...(count(inputTokens) ? { inputTokens } : {}),
       ...(count(outputTokens) ? { outputTokens } : {}),
+      ...(typeof costUsd === "number" && costUsd >= 0 ? { costUsd } : {}),
     });
   };
 

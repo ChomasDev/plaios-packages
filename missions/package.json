@@ -1,6 +1,6 @@
 {
   "name": "@plaios/missions",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Mission Control for persistent background tasks with checkpoints and verified results",
   "keywords": ["plaios", "capability", "input", "missions", "automation"],
   "plaios": {

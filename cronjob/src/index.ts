@@ -385,6 +385,7 @@ export class CronjobAdapter
           title: job.name,
           detail: job.prompt.slice(0, 200),
           at: next.toISOString(),
+          page: `edit=${encodeURIComponent(job.id)}`,
         });
       }
 

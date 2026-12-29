@@ -1,6 +1,6 @@
 {
   "name": "@plaios/voice-profile",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Stateless voice profiles and per-stream audio processing for PLAIOS",
   "type": "module",
   "sideEffects": false,

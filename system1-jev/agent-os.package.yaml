@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: system1-jev
 name: Jev, modello rapido
-version: 0.2.3
+version: 0.2.4
 description: TypeSafe Jev as System 1, fast typed judgments for plugins
 interfaces:
   - id: system1-jev.system1

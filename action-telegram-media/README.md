@@ -8,7 +8,7 @@ Enable the Telegram input and output. Use the same `TELEGRAM_BOT_TOKEN` and posi
 
 ```yaml
 - package: "@plaios/action-telegram-media"
-  version: 0.1.1
+  version: 0.1.2
   interface: action-telegram-media.action
   instanceId: action:telegram-media
   config:

@@ -8,7 +8,7 @@ Enable **Research Watch** or add this component to `plaios.yaml` alongside a dat
 
 ```yaml
 - package: "@plaios/research-watch"
-  version: 0.1.1
+  version: 0.1.2
   interface: research-watch.input
   instanceId: input:research-watch
   config:

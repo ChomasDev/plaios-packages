@@ -7,6 +7,7 @@ import type {
   HomeContext,
   HomeContributor,
   HomeItem,
+  HomeOverview,
   MainContext,
   MainContributor,
   MainSummary,
@@ -23,6 +24,7 @@ import {
   type UsageReport,
 } from "./contracts.js";
 import { checkSettings, eventRow, ownerKey, type UsageRow } from "./metrics.js";
+import { overviewOf } from "./overview.js";
 import { reportFor } from "./report.js";
 
 export type {
@@ -187,6 +189,15 @@ export class AgentBudgetCapability implements Capability<BudgetInput, UsageRepor
       title: alertTitles[alert] ?? alert,
       detail: "Le richieste continuano a funzionare: è solo un avviso.",
     }));
+  }
+
+  async homeOverview({ userId, signal }: HomeContext): Promise<HomeOverview | undefined> {
+    const owner = ownerKey(userId);
+    if (!owner || signal?.aborted) return;
+
+    const { report } = await this.dashboard(owner, "30d");
+
+    return overviewOf(report);
   }
 
   async mainSummary({ userId, signal, locale }: MainContext): Promise<MainSummary> {

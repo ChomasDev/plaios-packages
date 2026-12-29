@@ -121,6 +121,22 @@ test("a gap in cumulative counters never charges earlier tool steps twice", asyn
   assert.deepEqual(reports[1], { ...expected, model: "alias" });
 });
 
+test("a turn costs what the cumulative SDK price grew by", async () => {
+  const reports = [];
+  const spent = (inputTokens, cacheReadInputTokens, costUSD) => ({ alias: { inputTokens, cacheReadInputTokens, outputTokens: 10, costUSD } });
+  const model = provider(
+    [result({ structured_output: call, modelUsage: spent(100, 900, 0.5) })],
+    [result({ structured_output: answer, modelUsage: spent(150, 1900, 0.75) })],
+  );
+
+  await model.processWithFunctions("private", [definition], { onUsage: (item) => reports.push(item) });
+
+  assert.deepEqual(reports.map(({ inputTokens, costUsd }) => ({ inputTokens, costUsd })), [
+    { inputTokens: 1000, costUsd: 0.5 },
+    { inputTokens: 1050, costUsd: 0.25 },
+  ]);
+});
+
 test("early tool success, plain responses and function calls estimate from text when usage is absent", async () => {
   const reports = [];
   const options = { onUsage: (item) => reports.push(item) };

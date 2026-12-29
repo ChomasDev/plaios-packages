@@ -35,6 +35,8 @@ function checkError(reason: unknown): string {
     case "Enter a branch such as main or feature/login.": return "Inserisci un ramo, ad esempio main o feature/login.";
     case "Verify the repository, workflow and GitHub Actions read access.":
       return "Verifica il repository, il workflow e i permessi di lettura su GitHub Actions.";
+    case "Sign in to the GitHub CLI on this server, or set GITHUB_TOKEN.":
+      return "Il server non è collegato a GitHub. Accedi con gh auth login, oppure imposta GITHUB_TOKEN.";
     case "GitHub requested a pause before the next check.": return "GitHub ha richiesto una pausa prima del prossimo controllo.";
     case "This repository and filter are already being watched.": return "Stai già seguendo questo repository con gli stessi filtri.";
     case "Choose 0 for manual checks or an interval of 5–10080 minutes.":

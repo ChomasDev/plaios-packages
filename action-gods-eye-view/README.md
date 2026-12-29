@@ -24,7 +24,7 @@ The package vendors the upstream source, assets, documentation, and live-feed mi
 
 ```yaml
 - package: "@plaios/action-gods-eye-view"
-  version: 0.8.2
+  version: 0.8.3
   interface: gods-eye-view.action
   instanceId: action:gods-eye-view
   config:

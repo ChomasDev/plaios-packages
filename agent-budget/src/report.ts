@@ -2,10 +2,14 @@ import type { TurnModelUsage } from "@plaios/core/domain";
 import { isPriceableModel, type BudgetSettings, type Period, type PluginUsage, type Usage, type UsageReport } from "./contracts.js";
 import type { Turn, UsageRow } from "./metrics.js";
 
+const TRILLIONTHS_PER_NANO = 1_000n;
+
 // A rate in millionths of a dollar per million tokens gives integer trillionths per token.
 type Tally = Omit<Usage, "estimatedCostUsd"> & { trillionths: bigint | null };
 type ModelTally = Tally & { model: string; modelTier: string | null };
 type Rate = { input: bigint; output: bigint };
+/** `cost` covers the models with a known price. `isPartial` says that at least one has none. */
+type Price = { cost: bigint | null; isPartial: boolean; incomplete: boolean };
 type Counters = Pick<Turn, "ok" | "modelCalls" | "toolCalls" | "inputTokens" | "outputTokens" | "estimatedTokens">;
 
 function emptyUsage(): Tally {
@@ -23,7 +27,7 @@ function emptyUsage(): Tally {
   };
 }
 
-function accumulate(usage: Tally, turn: Counters, cost: bigint | null, incomplete: boolean) {
+function accumulate(usage: Tally, turn: Counters, { cost, isPartial, incomplete }: Price) {
   usage.turns++;
   usage.failedTurns += Number(!turn.ok);
   usage.modelCalls += turn.modelCalls;
@@ -33,12 +37,9 @@ function accumulate(usage: Tally, turn: Counters, cost: bigint | null, incomplet
   usage.estimatedTurns += Number(turn.estimatedTokens);
   usage.incompleteTurns += Number(incomplete);
 
-  if (cost === null) {
-    usage.unpricedTurns++;
-    return;
-  }
+  usage.unpricedTurns += Number(isPartial);
 
-  usage.trillionths = (usage.trillionths ?? 0n) + cost;
+  if (cost !== null) usage.trillionths = (usage.trillionths ?? 0n) + cost;
 }
 
 function modelRows(turn: Turn): readonly TurnModelUsage[] {
@@ -58,29 +59,33 @@ function modelRows(turn: Turn): readonly TurnModelUsage[] {
   }];
 }
 
+/** The owner's rate wins over the price the provider reported. */
 function modelCost(row: TurnModelUsage, rates: ReadonlyMap<string, Rate>): bigint | null {
-  const { model, incomplete, inputTokens, outputTokens } = row;
+  const { model, incomplete, inputTokens, outputTokens, costUsd } = row;
   if (incomplete || inputTokens === undefined || outputTokens === undefined) return null;
 
   if (!isPriceableModel(model)) return null;
 
   const rate = rates.get(model);
-  if (!rate) return null;
+  if (!rate) return costUsd === undefined ? null : BigInt(Math.round(costUsd * 1e9)) * TRILLIONTHS_PER_NANO;
 
   return BigInt(inputTokens) * rate.input + BigInt(outputTokens) * rate.output;
 }
 
-function priceTurn(turn: Turn, rates: ReadonlyMap<string, Rate>, models?: Map<string, ModelTally>) {
+function priceTurn(turn: Turn, rates: ReadonlyMap<string, Rate>, models?: Map<string, ModelTally>): Price {
   const rows = modelRows(turn);
   const mixed = rows.length > 1;
   const modelTier = mixed ? null : turn.modelTier ?? null;
-  let cost: bigint | null = rows.length ? 0n : null;
+  let cost: bigint | null = null;
+  let isPartial = !rows.length;
   let incomplete = turn.inputTokens === undefined || turn.outputTokens === undefined || turn.modelUsage?.length === 0;
 
   for (const row of rows) {
     const amount = modelCost(row, rates);
     incomplete ||= row.incomplete;
-    cost = amount === null || cost === null ? null : cost + amount;
+    isPartial ||= amount === null;
+    if (amount !== null) cost = (cost ?? 0n) + amount;
+
     if (!models) continue;
 
     const current = models.get(row.model) ?? { model: row.model, modelTier, ...emptyUsage() };
@@ -93,11 +98,11 @@ function priceTurn(turn: Turn, rates: ReadonlyMap<string, Rate>, models?: Map<st
       inputTokens: row.inputTokens,
       outputTokens: row.outputTokens,
       estimatedTokens: row.estimated,
-    }, amount, row.incomplete);
+    }, { cost: amount, isPartial: amount === null, incomplete: row.incomplete });
     models.set(row.model, current);
   }
 
-  return { cost, incomplete };
+  return { cost, isPartial, incomplete };
 }
 
 function finalize<T extends Tally>({ trillionths, ...usage }: T) {
@@ -197,16 +202,16 @@ export function reportFor(
     }
 
     const { channel } = metrics;
-    const { cost, incomplete } = priceTurn(metrics, rates, at >= from ? models : undefined);
+    const price = priceTurn(metrics, rates, at >= from ? models : undefined);
 
-    if (at >= monthStart) accumulate(month, metrics, cost, incomplete);
+    if (at >= monthStart) accumulate(month, metrics, price);
 
     if (at < from) continue;
 
     const day = at.slice(0, 10);
     const daily = history.get(day) ?? emptyUsage();
-    accumulate(totals, metrics, cost, incomplete);
-    accumulate(daily, metrics, cost, incomplete);
+    accumulate(totals, metrics, price);
+    accumulate(daily, metrics, price);
     history.set(day, daily);
     channels.set(channel, (channels.get(channel) ?? 0) + 1);
 

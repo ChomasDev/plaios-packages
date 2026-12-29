@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: github-guardian
 name: GitHub Guardian
-version: 0.1.1
+version: 0.1.2
 description: Read-only GitHub Actions monitoring with failure and recovery history
 interfaces:
   - id: github-guardian.input
@@ -13,15 +13,20 @@ interfaces:
     export: .
     channel: github-guardian
     surfaces: [network, web]
-    permissions: [network.http, github.read]
+    permissions: [network.http, github.read, cli.execute]
     required: [database]
-    optional: [events]
+    optional: [events, env]
+    environmentKeys: [HOME, PATH]
     config:
       - key: token
         env: GITHUB_TOKEN
         type: secret
         required: false
         description: Optional GitHub token with read access to Actions
+      - key: githubCli
+        type: boolean
+        default: false
+        description: Without a token, use the GitHub CLI login of this server for the read-only checks
       - key: outputChannel
         env: GITHUB_GUARDIAN_OUTPUT_CHANNEL
         type: string

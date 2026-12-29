@@ -10,7 +10,7 @@ Add the following component to a host that supports the `context` interface and 
 
 ```yaml
 - package: "@plaios/project-brain"
-  version: 0.1.1
+  version: 0.1.2
   interface: project-brain.context
   instanceId: context:project-brain
   config:

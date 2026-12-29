@@ -12,6 +12,8 @@ export interface CallOptions {
   /** Titles of the apps the page can open while talking. */
   apps?: readonly string[];
   onWindow?: VoiceOutput["window"];
+  /** Present when the page can start agents. */
+  onAgent?: VoiceOutput["agent"];
   onChange(state: CallState): void;
 }
 
@@ -101,7 +103,7 @@ export class VoiceCall implements LiveCall {
     if (!navigator.mediaDevices) throw new Error("Il microfono funziona solo su HTTPS o su localhost.");
 
     const { audio, pc, player, bridge } = this;
-    const { profile, inputId, outputId, apps } = this.options;
+    const { profile, inputId, outputId, apps, onAgent } = this.options;
     const isLive = bridge.model.startsWith("gpt-live");
     const isProcessed = bridge.profile === MORBIDA;
 
@@ -143,7 +145,7 @@ export class VoiceCall implements LiveCall {
     channel.onclose = () => this.fail("La chiamata si è chiusa.");
     this.timeout = setTimeout(() => this.fail("La chiamata non è partita in tempo."), START_TIMEOUT_MS);
 
-    await exchangeOffer(pc, bridge, { profile, apps }, this.abort.signal, (key) => {
+    await exchangeOffer(pc, bridge, { profile, apps, agents: onAgent !== undefined }, this.abort.signal, (key) => {
       this.sessionKey = key;
       this.events = isLive ? new LiveEvents(bridge, key, output) : new VoiceEvents(bridge, key, output);
     });
@@ -173,6 +175,7 @@ export class VoiceCall implements LiveCall {
       push: (line) => this.write(line, false),
       hear: (line) => this.write(line, true),
       window: (request) => this.options.onWindow?.(request) ?? false,
+      agent: (request) => this.options.onAgent?.(request) ?? false,
       send: (event) => {
         if (channel.readyState === "open") channel.send(JSON.stringify(event));
       },

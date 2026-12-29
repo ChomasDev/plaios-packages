@@ -50,7 +50,7 @@ async function realtimeAnswer(sdp: string, clientSecret: string, signal: AbortSi
 export async function exchangeOffer(
   pc: RTCPeerConnection,
   bridge: VoiceBridge,
-  { profile, apps }: { profile?: AudioProfile; apps?: readonly string[] },
+  { profile, apps, agents }: { profile?: AudioProfile; apps?: readonly string[]; agents?: boolean },
   signal: AbortSignal,
   onSession: (key: string) => void,
 ) {
@@ -66,7 +66,7 @@ export async function exchangeOffer(
     throw new Error("WebRTC offer unavailable");
   }
 
-  const args = [profile ?? null, apps ?? []] as const;
+  const args = [profile ?? null, apps ?? [], agents ?? false] as const;
   const session = live ? await bridge.connectLive(offer, ...args) : await bridge.createSession(...args);
 
   if (signal.aborted) {

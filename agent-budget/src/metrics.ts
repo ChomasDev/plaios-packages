@@ -125,6 +125,7 @@ function readModels(value: unknown, turn: Turn): TurnModelUsage[] {
   if (!Array.isArray(value) || !value.length || value.length > 64) return [];
 
   const models = new Map<string, TurnModelUsage>();
+  const unpriced = new Set<string>();
   const sums: Pick<Turn, "inputTokens" | "outputTokens"> = {};
   let totalCalls = 0;
 
@@ -141,6 +142,14 @@ function readModels(value: unknown, turn: Turn): TurnModelUsage[] {
     row.calls += calls;
     totalCalls += calls;
     row.incomplete ||= incomplete;
+
+    // A price that does not cover every report of a model would look like its whole cost.
+    if (!cost(entry.costUsd)) {
+      unpriced.add(model);
+      delete row.costUsd;
+    } else if (!unpriced.has(model)) {
+      row.costUsd = (row.costUsd ?? 0) + entry.costUsd;
+    }
 
     for (const key of ["inputTokens", "outputTokens"] as const) {
       const tokens = entry[key];
@@ -177,6 +186,10 @@ function duration(value: unknown): value is number {
 
 function count(value: unknown): value is number {
   return duration(value) && Number.isSafeInteger(value) && value <= 1_000_000_000;
+}
+
+function cost(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= 1_000_000;
 }
 
 function price(value: unknown): value is number {

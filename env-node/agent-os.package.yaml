@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: env-node
 name: Variabili d’ambiente
-version: 0.1.5
+version: 0.1.6
 description: Process, dotenv, map, and composite environment adapters for Node.js
 interfaces:
   - id: env-node.process

@@ -8,7 +8,7 @@ The host supplies the standard `model` and can resolve `economyModelInstance` to
 
 ```yaml
 - package: "@plaios/agent-loop"
-  version: 0.3.1
+  version: 0.3.2
   interface: agent-loop.agent
   instanceId: agent:default
   config:

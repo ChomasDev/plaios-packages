@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: daily-briefing
 name: Riepilogo giornaliero
-version: 0.1.1
+version: 0.1.2
 description: Private, prioritized Main summaries on demand or on an opt-in daily schedule
 interfaces:
   - id: daily-briefing.input

@@ -1,6 +1,6 @@
 {
   "name": "@plaios/action-telegram-media",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Deliver requested photos, videos and documents from a local outbox to the owner's Telegram chat",
   "keywords": ["plaios", "capability", "action", "telegram", "attachments"],
   "plaios": {

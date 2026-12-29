@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: agent-loop
 name: Agente
-version: 0.3.1
+version: 0.3.2
 description: Runs the selected model with dynamically discovered capabilities
 interfaces:
   - id: agent-loop.agent

@@ -9,6 +9,7 @@ import type {
   Memory,
   System2,
 } from "@plaios/core/domain";
+import { agentTool } from "./agent-tool.js";
 import { delegateLive } from "./delegate.js";
 import { VoiceProvider, type RealtimeTool, type VoiceSettings } from "./provider.js";
 import { isProfile, type AudioProfile, type VoiceBridge } from "./session.js";
@@ -33,6 +34,8 @@ interface Utterance {
   context: string;
   ready: boolean;
   delegated: boolean;
+  /** A result reached the caller, so nothing was cut off. */
+  answered: boolean;
   blocked: Map<string, CapabilityFailure>;
   running: Map<string, Promise<CapabilityResult>>;
   abort: AbortController;
@@ -42,6 +45,8 @@ interface SessionOrigin {
   capabilities: ReadonlyMap<string, CapabilityManifest>;
   /** Titles of the apps the browser of this call can open in a window. */
   apps: readonly string[];
+  /** That browser can also start an agent and show it. */
+  agents: boolean;
   device?: string;
 }
 
@@ -57,6 +62,9 @@ interface VoiceSession extends SessionOrigin {
 const MEMORY_LIMIT = 20;
 const CONTEXT_LIMIT = 6_000;
 const SESSION_LIFETIME = 60 * 60 * 1000;
+/** The host's own sub-agents end with the request that started them, and a call ends one at every new sentence. */
+const SUBAGENTS_ID = "plaios.subagents";
+const INTERRUPTED = "(The last request was interrupted before it finished. Nothing was confirmed.)\n";
 
 function routeName(value: string | undefined, field: string): string | undefined {
   const name = value?.trim();
@@ -143,12 +151,13 @@ export class VoiceLiveInput implements InputInterface {
       personal: Boolean(this.owner),
       device: this.device,
       room: this.room,
-      createSession: async (profile?: AudioProfile | null, apps?: readonly string[]) => {
-        const { sessionKey, clientSecret } = await this.createSession(profile, apps);
+      createSession: async (profile?: AudioProfile | null, apps?: readonly string[], agents?: boolean) => {
+        const { sessionKey, clientSecret } = await this.createSession(profile, apps, agents);
 
         return { sessionKey, clientSecret };
       },
-      connectLive: (sdp, profile?: AudioProfile | null, apps?: readonly string[]) => this.connectLive(sdp, profile, apps),
+      connectLive: (sdp, profile?: AudioProfile | null, apps?: readonly string[], agents?: boolean) =>
+        this.connectLive(sdp, profile, apps, agents),
       delegate: (key, turn, id) => this.delegate(key, turn, id),
       cancel: async (key, turn) => {
         const session = this.sessions.get(key);
@@ -185,9 +194,9 @@ export class VoiceLiveInput implements InputInterface {
     return capabilities;
   }
 
-  async createSession(profile?: AudioProfile | null, apps?: readonly string[]) {
+  async createSession(profile?: AudioProfile | null, apps?: readonly string[], agents?: boolean) {
     this.provider.validate("realtime");
-    const prepared = await this.prepare(profile, apps);
+    const prepared = await this.prepare(profile, apps, agents);
     const tools: RealtimeTool[] = Array.from(prepared.capabilities, ([name, manifest]) => ({
       type: "function",
       name,
@@ -195,8 +204,11 @@ export class VoiceLiveInput implements InputInterface {
       parameters: manifest.inputSchema,
     }));
 
-    if (prepared.apps.length) {
-      const { name, description, inputSchema } = windowTool(prepared.apps);
+    const pageTools = [
+      ...(prepared.apps.length ? [windowTool(prepared.apps)] : []),
+      ...(prepared.agents ? [agentTool] : []),
+    ];
+    for (const { name, description, inputSchema } of pageTools) {
       tools.push({ type: "function", name, description, parameters: inputSchema });
     }
 
@@ -205,15 +217,15 @@ export class VoiceLiveInput implements InputInterface {
     return { clientSecret, sessionKey: this.open(prepared), tools };
   }
 
-  private async connectLive(sdp: string, profile?: AudioProfile | null, apps?: readonly string[]) {
+  private async connectLive(sdp: string, profile?: AudioProfile | null, apps?: readonly string[], agents?: boolean) {
     this.provider.validate("live", sdp);
-    const prepared = await this.prepare(profile, apps);
+    const prepared = await this.prepare(profile, apps, agents);
     const answer = await this.provider.connectLive(sdp, prepared.instructions, prepared.signal);
 
     return { sdp: answer, sessionKey: this.open(prepared) };
   }
 
-  private async prepare(requested?: AudioProfile | null, titles?: readonly string[]) {
+  private async prepare(requested?: AudioProfile | null, titles?: readonly string[], canStartAgents?: boolean) {
     // An unset argument reaches the host as null, because the bridge speaks JSON.
     const profile = requested ?? undefined;
     if (profile !== undefined && !isProfile(profile)) {
@@ -225,22 +237,28 @@ export class VoiceLiveInput implements InputInterface {
     }
 
     const apps = this.owner ? windowApps(titles) : [];
+    const agents = this.owner !== undefined && canStartAgents === true;
     const signal = this.lifetime.signal;
     signal.throwIfAborted();
 
     const [capabilities, memories] = await Promise.all([this.capabilities(), this.recallMemories()]);
     signal.throwIfAborted();
 
+    if (agents) {
+      for (const [name, { id }] of capabilities) if (id === SUBAGENTS_ID) capabilities.delete(name);
+    }
+
     return {
       signal,
       device: this.device ?? profile,
       capabilities,
       apps,
-      instructions: this.provider.prompt(Boolean(this.owner), memories, apps),
+      agents,
+      instructions: this.provider.prompt(Boolean(this.owner), memories, apps, agents),
     };
   }
 
-  private open({ signal, device, capabilities, apps }: SessionOrigin & { signal: AbortSignal }) {
+  private open({ signal, device, capabilities, apps, agents }: SessionOrigin & { signal: AbortSignal }) {
     signal.throwIfAborted();
 
     // The local key is never part of a capability context, model input or memory entry.
@@ -252,6 +270,7 @@ export class VoiceLiveInput implements InputInterface {
       device,
       capabilities,
       apps,
+      agents,
       timer,
       cancelledThrough: 0,
       history: "",
@@ -289,13 +308,17 @@ export class VoiceLiveInput implements InputInterface {
         throw new Error("Stale voice transcript");
       }
 
-      session.utterance?.abort.abort();
+      const previous = session.utterance;
+      if (previous?.delegated && !previous.answered) session.history += INTERRUPTED;
+
+      previous?.abort.abort();
       session.utterance = {
         turn,
         text: text.trim(),
         context: session.history,
         ready: false,
         delegated: false,
+        answered: false,
         blocked: new Map(),
         running: new Map(),
         abort: new AbortController(),
@@ -367,8 +390,10 @@ export class VoiceLiveInput implements InputInterface {
       signal: utterance.abort.signal,
       capabilities: session.capabilities,
       apps: session.apps,
+      agents: session.agents,
       execute: (name, args, signal) => this.execute(session, utterance, name, args, signal),
     });
+    utterance.answered = !utterance.abort.signal.aborted;
 
     if (containsMedia(result.answer)) {
       return { ...result, answer: "The result contains media that cannot be read aloud." };

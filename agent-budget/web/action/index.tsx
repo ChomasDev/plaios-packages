@@ -19,7 +19,7 @@ import type {
 } from "../../src/index.js";
 
 const pageTitle = "Consumi e costi";
-const pageDescription = "Quanto usi i modelli e quanto spendi, secondo le tariffe che imposti qui.";
+const pageDescription = "Quanto usi i modelli e quanto costa, ai prezzi del fornitore o alle tariffe che imposti qui.";
 
 const periods: readonly { value: Period; label: string }[] = [
   { value: "today", label: "Oggi" },
@@ -158,8 +158,8 @@ function Dashboard({ component, data, initial }: Pick<MicrofrontendProps, "compo
             </p>
             {totals.unpricedTurns > 0 && (
               <p className={noteStyle}>
-                {totals.unpricedTurns === 1 ? "Un turno è escluso" : number.format(totals.unpricedTurns) + " turni sono esclusi"}:
-                {" "}conteggi incompleti o nessuna tariffa per un modello.
+                {totals.unpricedTurns === 1 ? "Per un turno" : `Per ${number.format(totals.unpricedTurns)} turni`}
+                {" "}manca il prezzo di almeno un modello, oppure i conteggi sono incompleti.
               </p>
             )}
           </div>
@@ -288,7 +288,7 @@ function Models({ report: { models } }: { report: UsageReport }) {
                     {cost(row.estimatedCostUsd)}
                     {row.unpricedTurns > 0 && (
                       <span className="block text-muted-foreground">
-                        {row.unpricedTurns === 1 ? "un turno escluso" : number.format(row.unpricedTurns) + " turni esclusi"}
+                        {row.unpricedTurns === 1 ? "un turno senza prezzo" : number.format(row.unpricedTurns) + " turni senza prezzo"}
                       </span>
                     )}
                   </td>

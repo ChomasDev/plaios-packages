@@ -74,6 +74,10 @@ function positive(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
+function isTimestamp(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value);
+}
+
 function run(value: unknown): WorkflowRun | undefined {
   if (!value || typeof value !== "object") invalidResponse();
 
@@ -112,6 +116,7 @@ function run(value: unknown): WorkflowRun | undefined {
     name: name || `Workflow ${data.workflow_id}`,
     branch,
     conclusion,
+    ...(isTimestamp(data.updated_at) ? { at: data.updated_at } : {}),
   };
 }
 

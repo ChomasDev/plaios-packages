@@ -23,6 +23,7 @@ export const startCall: StartCall<VoiceBridge> = ({ component, data, screen, onC
   ...savedDevices(component.instanceId, data),
   apps: screen.apps,
   onWindow: ({ action, app, about }) => action === "open" ? screen.open(app, about) : screen.close(app),
+  onAgent: screen.agents && ((request) => request.action === "start" ? screen.agents!.start(request.task) : screen.agents!.show()),
   onChange,
 });
 

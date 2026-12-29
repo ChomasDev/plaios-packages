@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: action-telegram-media
 name: Allegati su Telegram
-version: 0.1.1
+version: 0.1.2
 description: Deliver requested photos, videos and documents to the owner's private Telegram chat
 interfaces:
   - id: action-telegram-media.action

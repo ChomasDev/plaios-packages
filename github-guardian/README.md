@@ -8,7 +8,7 @@ Enable **GitHub Guardian** in setup or add the following component alongside a d
 
 ```yaml
 - package: "@plaios/github-guardian"
-  version: 0.1.1
+  version: 0.1.2
   interface: github-guardian.input
   instanceId: input:github-guardian
   config:
@@ -17,7 +17,7 @@ Enable **GitHub Guardian** in setup or add the following component alongside a d
 
 Set `AGENT_OS_USER_ID` in the host. The runtime supplies `ownerId`, a scoped `database` and an optional `events` bus to `GitHubGuardian`. The capability rejects guests, missing identities and users other than the configured owner. The management bridge is for the host's trusted owner dashboard. Keep dashboard access private.
 
-Public repositories work anonymously. For private repositories, supply a token with Actions read access through `GITHUB_TOKEN`. Avoid storing it in the component configuration. The plugin never includes the token in its bridge data, history, agent input or events.
+Public repositories work anonymously. For private repositories, supply a token with Actions read access through `GITHUB_TOKEN`. Avoid storing it in the component configuration. On a server where the GitHub CLI is already signed in, set `config.githubCli: true` instead: each check asks `gh auth token` for the login and nothing is copied. That login usually can do more than read Actions, and the plugin only ever sends `GET` requests for workflow runs. `GITHUB_TOKEN` wins when both are set. The plugin never includes the token in its bridge data, history, agent input or events.
 
 ## Using the page
 
@@ -55,7 +55,7 @@ The input also registers `github.guardian` as `manage_github_guardian`. Pass nul
 | `schedule` | `id`, `intervalMinutes`, `notify` | Updated watch |
 | `remove` | `id` | Deletes the watch |
 
-The bridge exposes `actions.add(options)`, `check(id)`, `schedule(id, intervalMinutes, notify)`, `remove(id)` and `refresh()`. Each returns the current snapshot. Main reads saved state only.
+The bridge exposes `actions.add(options)`, `check(id)`, `schedule(id, intervalMinutes, notify)`, `remove(id)` and `refresh()`. Each returns the current snapshot. Main reads saved state only. The home shows one line per watch: a broken workflow first, otherwise the last run.
 
 On a transition the optional event bus receives `github.changed` with `userId`, the watch ID as `correlationId` and `{ watchId, failures, recoveries }`. Only scheduled changes with `notify` enabled can invoke the input listener, at most once per 15 minutes across this instance. Notifications contain counts and an opaque watch ID. Workflow names, branches, URLs and logs never become instructions. Delivery is best effort after persistence. Unchanged checks do not invoke the agent.
 

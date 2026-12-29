@@ -7,6 +7,7 @@ import type {
   System2,
 } from "@plaios/core/domain";
 import { RESPONSE_STYLE } from "@plaios/voice-profile/profile";
+import { agentRequest, agentTool, type AgentRequest } from "./agent-tool.js";
 import { quickHome } from "./home.js";
 import type { LiveResult } from "./session.js";
 import { quickWindow, windowRequest, windowTool, type WindowRequest } from "./window-tool.js";
@@ -20,10 +21,16 @@ interface LiveRequest {
   capabilities: ReadonlyMap<string, CapabilityManifest>;
   /** Titles of the apps the browser of the call can open in a window. */
   apps?: readonly string[];
+  /** Whether that browser can also start an agent and show it. */
+  agents?: boolean;
   execute(name: string, args: unknown, signal: AbortSignal): Promise<CapabilityResult>;
 }
 
 const DELEGATION_TIMEOUT_MS = 120_000;
+const AGENT_ANSWERS = {
+  start: "The agent is at work now, on the screen. It goes on after the call. Confirm in one short sentence.",
+  show: "The latest agent is on the screen now. Confirm in two words.",
+} as const;
 
 async function askModel(
   { model, language, text, context }: LiveRequest,
@@ -77,6 +84,9 @@ export async function delegateLive(request: LiveRequest): Promise<LiveResult> {
     AbortSignal.timeout(DELEGATION_TIMEOUT_MS),
   ]);
   let blocked: CapabilityFailure | undefined;
+  let agent: AgentRequest | undefined;
+  let handOver!: (answer: string) => void;
+  const handedOver = new Promise<string>((resolve) => { handOver = resolve; });
 
   const tools = Array.from(request.capabilities, ([name, manifest]) => ({
     name,
@@ -112,7 +122,25 @@ export async function delegateLive(request: LiveRequest): Promise<LiveResult> {
       return { success: true, data: { shown: wanted.action === "open" } };
     },
   };
-  const definitions = apps.length ? [...tools, windowDefinition] : tools;
+  const agentDefinition: AIExecutableFunctionDefinition = {
+    ...agentTool,
+    strict: true,
+    execute: async (args) => {
+      if (blocked) return blocked;
+
+      const wanted = agentRequest(args);
+      if (!wanted) return { success: false, error: { code: "INVALID_TASK", message: "Describe the whole task in a few sentences." } };
+
+      agent = wanted;
+      handOver(AGENT_ANSWERS[wanted.action]);
+      return { success: true, data: null };
+    },
+  };
+  const definitions = [
+    ...tools,
+    ...(apps.length ? [windowDefinition] : []),
+    ...(request.agents ? [agentDefinition] : []),
+  ];
   const home = tools.find(({ name }) => request.capabilities.get(name)?.id === "home-assistant.control");
   let answer: string | undefined;
 
@@ -128,7 +156,8 @@ export async function delegateLive(request: LiveRequest): Promise<LiveResult> {
     }
 
     signal.throwIfAborted();
-    answer ??= await askModel(request, definitions, signal);
+    // Another model step would only give the next sentence of the owner time to cancel the agent.
+    answer ??= await Promise.race([askModel(request, definitions, signal), handedOver]);
     signal.throwIfAborted();
   } catch {
     if (!blocked || signal.aborted) throw new Error("The voice request could not be completed");
@@ -148,5 +177,5 @@ export async function delegateLive(request: LiveRequest): Promise<LiveResult> {
     return { answer, calls, approval: blocked };
   }
 
-  return { answer: answer ?? "", calls, ...(windows.length ? { windows } : {}) };
+  return { answer: answer ?? "", calls, ...(windows.length ? { windows } : {}), ...(agent ? { agent } : {}) };
 }

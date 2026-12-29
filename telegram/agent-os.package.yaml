@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: telegram
 name: Telegram
-version: 0.2.1
+version: 0.2.2
 description: Group incoming Telegram messages and stream natural replies with optional progress updates
 interfaces:
   - id: telegram.input

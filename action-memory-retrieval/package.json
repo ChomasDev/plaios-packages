@@ -1,6 +1,6 @@
 {
   "name": "@plaios/action-memory-retrieval",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Focused graph-memory retrieval action for PLAIOS",
   "keywords": ["plaios", "capability", "action", "memory", "graph", "retrieval"],
   "private": false,

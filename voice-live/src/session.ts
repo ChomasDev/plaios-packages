@@ -1,4 +1,5 @@
 import type { CapabilityFailure, CapabilityResult } from "@plaios/core/domain";
+import type { AgentRequest } from "./agent-tool.js";
 import type { WindowRequest } from "./window-tool.js";
 
 const SDP_LIMIT = 65_536;
@@ -26,6 +27,8 @@ export interface LiveResult {
   calls: string[];
   /** For the browser to carry out: only it can open windows. */
   windows?: WindowRequest[];
+  /** Also for the browser: the agent runs on its page. */
+  agent?: AgentRequest;
   approval?: CapabilityFailure;
 }
 
@@ -38,9 +41,9 @@ export interface VoiceBridge {
   language?: string;
   device?: string;
   room?: string;
-  /** `apps` are the titles of what the browser can open in a window during the call. */
-  createSession(profile?: AudioProfile | null, apps?: readonly string[]): Promise<{ clientSecret: string; sessionKey: string }>;
-  connectLive(sdp: string, profile?: AudioProfile | null, apps?: readonly string[]): Promise<{ sdp: string; sessionKey: string }>;
+  /** `apps` are the titles of what the browser can open in a window during the call. `agents`: it can start one too. */
+  createSession(profile?: AudioProfile | null, apps?: readonly string[], agents?: boolean): Promise<{ clientSecret: string; sessionKey: string }>;
+  connectLive(sdp: string, profile?: AudioProfile | null, apps?: readonly string[], agents?: boolean): Promise<{ sdp: string; sessionKey: string }>;
   delegate(key: string, turn: number, id: string): Promise<LiveResult>;
   cancel(key: string, turn: number): Promise<null>;
   remember(key: string, role: "user" | "assistant", text: string, turn: number): Promise<null>;

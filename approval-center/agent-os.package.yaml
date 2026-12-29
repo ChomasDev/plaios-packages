@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: approval-center
 name: Approvazioni
-version: 0.1.1
+version: 0.1.2
 description: Owner review and single-use approval of sensitive PLAIOS actions
 interfaces:
   - id: approval-center.approvals
