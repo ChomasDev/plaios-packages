@@ -22,7 +22,7 @@ See the [plaios README](https://github.com/ChomasDev/plaios#readme) for the full
 | [`@plaios/action-memory-retrieval`](action-memory-retrieval) | Focused graph-memory retrieval action for PLAIOS |
 | [`@plaios/action-perplexity-search`](action-perplexity-search) | Live Perplexity web-search action for PLAIOS |
 | [`@plaios/action-ssh`](action-ssh) | SSH remote control for paired Macs and Linux computers, with TypeSafe Jev natural-language routing |
-| [`@plaios/action-t3code`](action-t3code) | T3 Code project, thread and review tools for the authorized account |
+| [`@plaios/action-t3code`](action-t3code) | T3 Code project, thread and review tools for the authorized account, and a work diary kept from its chats |
 | [`@plaios/action-telegram-media`](action-telegram-media) | Requested files, photos and video in the owner’s private Telegram chat |
 | [`@plaios/action-tiktok-series`](action-tiktok-series) | Daily TikTok trend research (Apify) and series brief for go2match episodes |
 | [`@plaios/agent-budget`](agent-budget) | Monitor local usage, latency and estimated costs using configured rates |

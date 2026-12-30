@@ -1,8 +1,8 @@
 schemaVersion: 1
 id: action-t3code
 name: T3 Code
-version: 0.1.5
-description: Launch coding agents, manage projects and repos, and open projects in T3 Code on a Mac over Tailscale
+version: 0.2.0
+description: Launch coding agents, manage projects and repos, open projects in T3 Code on a Mac over Tailscale, and keep a work diary from its chats
 interfaces:
   - id: t3code.control
     kind: action
@@ -64,3 +64,55 @@ interfaces:
         idempotentActions: [list_projects, read_thread, list_threads]
     startup: { when: ifConfigured }
     web: { entry: ./web/action, export: default, styles: ./web/styles.css }
+  - id: t3code.diary
+    kind: input
+    name: T3WorkDiary
+    entry: .
+    export: .
+    className: T3WorkDiary
+    description: Reads the T3 Code chats of your computers every hour and remembers where each project stands
+    channel: work-diary
+    surfaces: [network, local]
+    permissions: [network.http, memory.write, work.read]
+    required: [database, memory, system2]
+    config:
+      - key: url
+        env: T3_MCP_URL
+        type: string
+        required: false
+        description: T3 Code MCP endpoint of the first computer, for example https://macbook.tailnet.ts.net/mcp
+      - key: token
+        env: T3_MCP_TOKEN
+        type: secret
+        required: false
+        description: "Its bearer token. The diary only needs orchestration:read"
+      - key: name
+        type: string
+        required: false
+        default: Mac
+        description: What to call the first computer in the notes
+      - key: otherMachines
+        env: T3_OTHER_MACHINES
+        type: secret
+        required: false
+        description: 'More computers, as a JSON array: [{"name":"server","url":"http://127.0.0.1:3773/mcp","token":"..."}]'
+      - key: intervalMinutes
+        type: number
+        required: false
+        default: 60
+        description: Minutes between two readings (15–1440)
+      - key: timezone
+        type: string
+        required: false
+        default: UTC
+        description: IANA time zone that decides which day the work belongs to
+    capability:
+      id: work.diary
+      version: 1.0.0
+      name: read_work_diary
+      description: What the user has been working on in T3 Code, project by project, and what is left
+      permissions: [work.read]
+      tags: [work, diary, lavoro, diario, progetto, project, t3]
+      execution: { timeoutMs: 10000, idempotent: true }
+    startup: { when: ifConfigured }
+    web: { entry: ./web/diary, export: default, styles: ./web/styles.css }

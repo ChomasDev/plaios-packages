@@ -3,7 +3,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 
 /** Calls one T3 Code MCP tool and returns its structured result. */
 export interface T3Client {
-  call(tool: string, args: Record<string, unknown>): Promise<unknown>;
+  call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
 }
 
 export class T3McpClient implements T3Client {
@@ -14,20 +14,20 @@ export class T3McpClient implements T3Client {
     private readonly token: string,
   ) {}
 
-  async call(tool: string, args: Record<string, unknown>): Promise<unknown> {
+  async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     try {
-      return await this.callOnce(tool, args);
+      return await this.callOnce(tool, args, signal);
     } catch (error) {
-      if (error instanceof T3ToolError) throw error;
+      if (error instanceof T3ToolError || signal?.aborted) throw error;
       // The MCP session dies when T3 restarts or the Mac sleeps: reconnect once.
       this.reset();
-      return this.callOnce(tool, args);
+      return this.callOnce(tool, args, signal);
     }
   }
 
-  private async callOnce(tool: string, args: Record<string, unknown>): Promise<unknown> {
+  private async callOnce(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     const client = await this.connect();
-    const result = await client.callTool({ name: tool, arguments: args });
+    const result = await client.callTool({ name: tool, arguments: args }, undefined, { signal });
     const text = Array.isArray(result.content)
       ? result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n")
       : "";

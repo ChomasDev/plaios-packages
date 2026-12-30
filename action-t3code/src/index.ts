@@ -10,6 +10,7 @@ import { SshRemoteClient } from "@plaios/remote-client";
 import { T3McpClient, T3ToolError, type T3Client } from "./client.js";
 
 export { T3McpClient, T3ToolError, type T3Client } from "./client.js";
+export * from "./diary.js";
 
 export type T3Action =
   | "list_projects"

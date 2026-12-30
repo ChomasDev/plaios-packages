@@ -1,7 +1,7 @@
 {
   "name": "@plaios/action-t3code",
-  "version": "0.1.5",
-  "description": "Drive T3 Code on a Mac over Tailscale: launch coding agents, manage projects and repos, open a project in the desktop app",
+  "version": "0.2.0",
+  "description": "Drive T3 Code on a Mac over Tailscale: launch coding agents, manage projects and repos, open a project in the desktop app, keep a work diary from its chats",
   "keywords": [
     "plaios",
     "capability",
@@ -33,6 +33,10 @@
       "types": "./dist/web/action/index.d.ts",
       "import": "./dist/web/action/index.js"
     },
+    "./web/diary": {
+      "types": "./dist/web/diary/index.d.ts",
+      "import": "./dist/web/diary/index.js"
+    },
     "./web/styles.css": "./web/styles.css"
   },
   "scripts": {
@@ -50,6 +54,7 @@
     "react": ">=19.0.0"
   },
   "devDependencies": {
+    "@plaios/sqlite": "workspace:*",
     "@types/node": "24.13.3",
     "@types/react": "^19.0.0",
     "react": "19.2.4",
