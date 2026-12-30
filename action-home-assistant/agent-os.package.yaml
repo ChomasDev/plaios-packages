@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: action-home-assistant
 name: Home Assistant
-version: 0.3.2
+version: 0.3.3
 description: Discover and control Home Assistant lights, switches, TVs, media players, covers, climate, cameras, sensors, and other entities
 interfaces:
   - id: home-assistant.action

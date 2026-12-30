@@ -336,3 +336,40 @@ test("an economy stream failure preserves measured usage and never starts the st
   assert.deepEqual(usage, [step]);
   assert.equal(standardCalls, 0);
 });
+
+test("an approval about one exact call leaves the rest of the tool usable", async () => {
+  const waiting = { success: false, error: { code: "APPROVAL_REQUIRED", message: "waiting", details: { onlyThisCall: true } } } as const;
+  const results: unknown[] = [];
+  const model = provider("normal", {
+    async processWithFunctions(_input, [tool]) {
+      for (const command of ["rm", "ls", "rm"]) {
+        results.push(await tool!.execute({ command }, { callId: command }));
+      }
+
+      return { type: "text", text: "finished" };
+    },
+  });
+  const agent = loop(model, undefined, async (input) =>
+    (input as { command: string }).command === "ls" ? { success: true, data: "files" } : waiting);
+
+  await agent.run(message, { ...direct, bypassModel: false });
+  assert.deepEqual(results, [waiting, { success: true, data: "files" }, waiting]);
+});
+
+test("the tools always offered can come from a configuration", async () => {
+  const asked: string[] = [];
+  const agent = (alwaysCapabilityIds?: string) => new DefaultAgentLoop({
+    model: provider("normal", { async processInput() { return { type: "text", text: "ok" }; } }),
+    alwaysCapabilityIds,
+    capabilityDiscovery: {
+      async discover() { return []; },
+      async get(id) { asked.push(id); return undefined; },
+    },
+  });
+
+  await agent(" cli.run-command, memory.retrieval ").run(message, { capabilityIds: ["tool"], stream: false });
+  assert.deepEqual(asked.splice(0), ["cli.run-command", "memory.retrieval", "tool"]);
+
+  await agent(" , ").run(message, { capabilityIds: [], stream: false });
+  assert.deepEqual(asked, ["memory.retrieval", "agent-os.docs"]);
+});

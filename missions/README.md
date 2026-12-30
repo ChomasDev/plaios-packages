@@ -17,7 +17,7 @@ Add this component under `components` in `plaios.yaml` alongside a persistent da
 
 ```yaml
 - package: "@plaios/missions"
-  version: 0.1.2
+  version: 0.1.3
   interface: missions.input
   instanceId: input:missions
   config:

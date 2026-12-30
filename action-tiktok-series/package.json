@@ -1,6 +1,6 @@
 {
   "name": "@plaios/action-tiktok-series",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Daily TikTok trend research (Apify) and series brief for go2match episodes",
   "keywords": ["plaios", "capability", "action", "tiktok", "trends", "apify", "go2match"],
   "private": false,

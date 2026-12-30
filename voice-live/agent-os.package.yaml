@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: voice-live
 name: Voce dal vivo
-version: 0.3.2
+version: 0.3.3
 description: Talk to PLAIOS in real time from the browser with owner-scoped tools and display routing
 interfaces:
   - id: voice-live.input

@@ -17,7 +17,7 @@ ssh-keygen -t ed25519 -f ~/.ssh/agent-os-mac -N "" -C agent-os
 
 ```yaml
 - package: "@plaios/action-ssh"
-  version: 0.2.3
+  version: 0.2.4
   interface: ssh.jev
   instanceId: action:ssh-jev
   config:

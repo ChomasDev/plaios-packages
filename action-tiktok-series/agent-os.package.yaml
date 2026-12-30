@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: tiktok-series
 name: Serie TikTok
-version: 0.2.4
+version: 0.2.5
 description: Real viral TikToks of the last days (Apify) plus the go2match series bible, to write one episode script per day
 interfaces:
   - id: tiktok-series.action

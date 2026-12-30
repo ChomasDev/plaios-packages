@@ -10,7 +10,7 @@ An input that learns time-of-day habits from the chat history and asks the user 
 
 ```yaml
 - package: "@plaios/pattern-predictor"
-  version: 0.1.2
+  version: 0.1.7
   interface: pattern-predictor.input
   instanceId: input:pattern-predictor
   config:

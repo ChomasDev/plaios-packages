@@ -1,14 +1,14 @@
 schemaVersion: 1
 id: approval-center
 name: Approvazioni
-version: 0.1.2
+version: 0.2.0
 description: Owner review and single-use approval of sensitive PLAIOS actions
 interfaces:
   - id: approval-center.approvals
     kind: approvals
     name: ApprovalCenter
     className: ApprovalCenter
-    description: Hold sensitive calls until the owner approves the exact request
+    description: Hold sensitive calls until the owner approves them, once or permanently
     surfaces: [local]
     required: [database]
     optional: [events]

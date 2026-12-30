@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: voice-echo
 name: Voice Echo
-version: 0.2.2
+version: 0.2.3
 description: Live voice conversations through an Amazon Echo running echo-dot-assist, with full access for the owner's voice only
 interfaces:
   - id: voice-echo.input

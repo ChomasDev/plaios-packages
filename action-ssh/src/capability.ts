@@ -1,4 +1,4 @@
-import type { Capability, CapabilityManifest } from "@plaios/core/domain";
+import type { ApprovalSubject, Capability, CapabilityManifest } from "@plaios/core/domain";
 import {
   SshRemoteClient,
   publicDevices,
@@ -37,7 +37,7 @@ Structured control of paired Macs and Linux hosts over SSH: list devices, status
 - \`open_app\`, \`quit_app\` and \`osascript\` are macOS-only; on Linux they fail with \`VALIDATION_ERROR\`.
 - Errors: \`NO_DEVICES\`, \`DEVICE_NOT_FOUND\` (the message lists paired names; ask the user which one), \`MISSING_KEY\`, \`SSH_FAILED\` (retryable: host offline or unreachable).
 - A non-zero exit is still a successful call: read \`summary\` and \`stderr\`.
-- There is no confirmation step: \`exec\` and \`osascript\` run immediately as the paired user. Ask the user before anything destructive (deleting files, shutdown, killing processes).
+- \`exec\` and \`osascript\` run as the paired user. PLAIOS can show the owner the exact command and wait for a yes before it starts. Without that gate it starts at once, so ask the user before anything destructive (deleting files, shutdown, killing processes).
 - \`screenshot\` copies the image to the server and returns \`localPath\`.
 `;
 
@@ -117,6 +117,17 @@ export class SshCapability
 
   override listDevices(): RemoteDevice[] {
     return this.devices;
+  }
+
+  /** The owner reads where it runs and the exact words. */
+  approvalSubject({ deviceId, action, command, app, text, value }: SshControlInput): ApprovalSubject {
+    const words = [command, app, text, value].filter((word) => word !== null && word !== undefined && word !== "");
+    const preview = `${deviceId || "computer non indicato"}, ${[action, ...words].join(" ")}`;
+
+    return {
+      preview,
+      scope: { key: JSON.stringify([deviceId, action, command, app, text, value]), label: preview },
+    };
   }
 
   async microfrontendData(): Promise<SshDashboard> {

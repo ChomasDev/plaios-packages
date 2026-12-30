@@ -17,7 +17,7 @@ function render(data) {
   return renderToStaticMarkup(createElement(ApprovalPage, { component, data }));
 }
 
-test("the owner page renders live actions, a short fingerprint, expiry, retry guidance and history", async (t) => {
+test("the owner page renders live actions, a short fingerprint, expiry and history", async (t) => {
   const provider = new SQLiteDatabaseProvider({ databasePath: ":memory:" });
   t.after(() => provider.close());
   const database = provider.scope(component.instanceId);
@@ -31,11 +31,11 @@ test("the owner page renders live actions, a short fingerprint, expiry, retry gu
   const initial = await center.microfrontendData();
   const page = render(initial);
   assert.match(page, /Richieste in attesa/);
-  assert.match(page, /Approva una volta/);
+  assert.match(page, /Solo questa volta/);
   assert.match(page, /Rifiuta/);
   assert.match(page, /Scade/);
-  assert.match(page, /ripeti il comando con gli stessi parametri/i);
-  assert.match(page, /Una missione può riprendere da sola/);
+  assert.match(page, /Quando approvi parte subito/);
+  assert.doesNotMatch(page, />Sempre</, "nothing says what it would cover");
   assert.match(page, /Esegui un comando di shell · 2 parametri nascosti/);
   assert.doesNotMatch(page, /Run a shell command|parameters hidden/);
   assert.ok(page.includes(approvalId));
@@ -43,20 +43,20 @@ test("the owner page renders live actions, a short fingerprint, expiry, retry gu
   assert.doesNotMatch(page, /hidden-command/);
 
   await initial.actions.grant(approvalId);
-  assert.match(render(await center.microfrontendData()), /Approvata una volta/);
+  assert.match(render(await center.microfrontendData()), /Approvata/);
   await center.authorize(call);
   const next = await center.authorize(call);
   await initial.actions.deny(next.approvalId);
   const history = render(await center.microfrontendData());
   assert.match(history, /Nessuna richiesta da approvare/);
   assert.match(history, /Rifiutata/);
-  assert.match(history, /Utilizzata/);
-  assert.match(history, /non conferma che l’azione sia riuscita/);
-  assert.doesNotMatch(history, /Approva una volta|hidden-command/);
+  assert.match(history, /Partita/);
+  assert.match(history, /Com’è andata lo leggi nella chat/);
+  assert.doesNotMatch(history, /Solo questa volta|hidden-command/);
 });
 
 test("unconfigured and unavailable owner dashboards expose no decision controls", () => {
-  for (const data of [undefined, { configured: false, pending: [], history: [] }]) {
+  for (const data of [undefined, { configured: false, pending: [], history: [], permissions: [] }]) {
     const page = render(data);
     assert.doesNotMatch(page, /<button/);
     assert.match(page, /Caricamento|AGENT_OS_USER_ID/);
@@ -75,11 +75,12 @@ test("a stale open dashboard removes expired controls and shows the request in h
       expiresAt: 2,
     }],
     history: [],
+    permissions: [],
   });
 
   assert.match(page, /Nessuna richiesta da approvare/);
   assert.match(page, /Cronologia.*expired-row.*Scaduta/);
-  assert.doesNotMatch(page, /Approva una volta|Rifiuta/);
+  assert.doesNotMatch(page, /Solo questa volta|Rifiuta/);
 });
 
 test("localizes a single hidden parameter and does not echo unexpected preview text", () => {
@@ -97,8 +98,31 @@ test("localizes a single hidden parameter and does not echo unexpected preview t
       { ...request, id: "other", description: "sensitive-private-preview" },
     ],
     history: [],
+    permissions: [],
   });
 
   assert.match(page, /Esegui un comando sul server · 1 parametro nascosto/);
   assert.doesNotMatch(page, /sensitive-private-preview/);
+});
+
+test("the owner reads the whole command, what «Sempre» covers, and can take it back", async (t) => {
+  const provider = new SQLiteDatabaseProvider({ databasePath: ":memory:" });
+  t.after(() => provider.close());
+  const center = new ApprovalCenter({ database: provider.scope(component.instanceId), ownerId: "owner" });
+  const { approvalId } = await center.authorize({
+    manifest: { id: "cli.run-command", name: "run_cli_command" },
+    context: { userId: "owner" },
+    input: { command: "bash", args: ["/x/job.sh", "a"] },
+    subject: { preview: "bash /x/job.sh a", scope: { key: "job", label: "bash /x/job.sh con qualsiasi argomento" } },
+  });
+  const initial = await center.microfrontendData();
+  const page = render(initial);
+
+  assert.match(page, /bash \/x\/job\.sh a</);
+  assert.match(page, /«Sempre» vale per .*bash \/x\/job\.sh con qualsiasi argomento/);
+  assert.match(page, />Sempre</);
+  assert.doesNotMatch(page, /Impronta|parametri nascosti|Permessi permanenti/);
+
+  const allowed = render(await initial.actions.always(approvalId));
+  assert.match(allowed, /Permessi permanenti.*con qualsiasi argomento.*Revoca/s);
 });

@@ -1,6 +1,6 @@
 {
   "name": "@plaios/action-home-assistant",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Dynamic Home Assistant controls and agent capability for PLAIOS",
   "keywords": [
     "plaios",

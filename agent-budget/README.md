@@ -8,7 +8,7 @@ Add the following component to a PLAIOS host that provides `database` and `event
 
 ```yaml
 - package: "@plaios/agent-budget"
-  version: 0.1.3
+  version: 0.1.4
   interface: agent-budget.action
   instanceId: action:agent-budget
   config:

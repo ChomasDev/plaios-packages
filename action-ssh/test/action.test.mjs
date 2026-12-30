@@ -328,3 +328,15 @@ test("Jev reports unavailable memory without confirming or dispatching a protoco
   assert.equal(result.success, false);
   assert.equal(result.error.code, "MEMORY_UNAVAILABLE");
 });
+
+test("the owner reads the computer and the exact command, and «always» covers only those", () => {
+  const action = new SshCapability({ env: { get: () => undefined }, devices });
+  const subject = (command, deviceId = "mac-studio") => action.approvalSubject({ action: "exec", deviceId, command, app: null, text: null, value: null });
+
+  assert.equal(subject("rm -rf /tmp/x").preview, "mac-studio, exec rm -rf /tmp/x");
+  assert.equal(subject("ls").scope.label, subject("ls").preview);
+  assert.notEqual(subject("ls").scope.key, subject("ls -a").scope.key);
+  assert.notEqual(subject("ls").scope.key, subject("ls", "linux-box").scope.key);
+  assert.equal(action.approvalSubject({ action: "set_volume", value: 0 }).preview, "computer non indicato, set_volume 0");
+  assert.equal(subject("ls").readOnly, undefined);
+});

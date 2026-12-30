@@ -20,7 +20,7 @@ The safe defaults are `read-only` sandboxing, `never` approval policy, disabled 
 
 ```yaml
 - package: "@plaios/codex"
-  version: 0.1.2
+  version: 0.1.12
   interface: codex.ai
   instanceId: ai:codex
   config:

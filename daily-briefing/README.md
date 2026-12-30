@@ -8,7 +8,7 @@ Set `AGENT_OS_USER_ID` in the host and enable a scoped database. The host suppli
 
 ```yaml
 - package: "@plaios/daily-briefing"
-  version: 0.1.2
+  version: 0.1.3
   interface: daily-briefing.input
   instanceId: input:daily-briefing
 ```

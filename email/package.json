@@ -1,6 +1,6 @@
 {
   "name": "@plaios/email",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Watches Gmail, Outlook and IMAP mailboxes, sorts each new email with the fast model and notifies you of the important ones",
   "keywords": [
     "plaios",

@@ -8,7 +8,7 @@ Enable **GitHub Guardian** in setup or add the following component alongside a d
 
 ```yaml
 - package: "@plaios/github-guardian"
-  version: 0.1.2
+  version: 0.1.3
   interface: github-guardian.input
   instanceId: input:github-guardian
   config:

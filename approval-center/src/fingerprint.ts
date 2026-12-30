@@ -14,6 +14,11 @@ export function fingerprint({ manifest, context, input, attachmentDigest }: Appr
   return createHash("sha256").update(canonical([...identity, input])).digest("hex");
 }
 
+/** The version stays out: updating the plugin does not take back what the owner allowed. */
+export function scopeFingerprint(userId: string, capabilityId: string, key: string): string {
+  return createHash("sha256").update(canonical(["scope", userId, capabilityId, key])).digest("hex");
+}
+
 // JSON.stringify alone drops fields, evaluates toJSON and conflates some invalid values with null.
 function canonical(value: unknown, depth = 0): string {
   if (depth > 64) throw new TypeError("Tool arguments are too deeply nested.");

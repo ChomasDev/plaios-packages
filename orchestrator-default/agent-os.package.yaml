@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: orchestrator-default
 name: Orchestratore predefinito
-version: 0.1.6
+version: 0.1.7
 description: Low-latency dynamic capability and output router with optional model routing
 interfaces:
   - id: orchestrator-default.orchestrator

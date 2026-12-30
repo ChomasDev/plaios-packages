@@ -8,7 +8,7 @@ Schedules use an IANA timezone and carry a preferred output channel. Six-field, 
 
 ```yaml
 - package: "@plaios/cronjob"
-  version: 0.1.0
+  version: 0.3.2
   interface: cronjob.input
   instanceId: input:cronjob
   config:

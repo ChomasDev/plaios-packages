@@ -1,6 +1,6 @@
 {
   "name": "@plaios/research-watch",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Track new sources on topics using the installed web search capability",
   "keywords": ["plaios", "capability", "input", "research", "search"],
   "plaios": {

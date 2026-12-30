@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: desktop
 name: PLAIOS Desktop
-version: 0.1.3
+version: 0.1.4
 description: Talk to PLAIOS from the macOS app by voice or text, and let it run commands and control apps on your Mac
 interfaces:
   - id: desktop.input

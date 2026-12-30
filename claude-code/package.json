@@ -1,6 +1,6 @@
 {
   "name": "@plaios/claude-code",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Claude Code AI provider and management surface for PLAIOS",
   "keywords": [
     "plaios",

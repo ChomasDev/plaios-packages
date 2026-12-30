@@ -1,6 +1,6 @@
 {
   "name": "@plaios/night-reflection",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Review memory conflicts, duplicates and recurring procedures on demand or overnight",
   "keywords": ["plaios", "capability", "input", "memory", "reflection", "review"],
   "plaios": {

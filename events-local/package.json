@@ -1,6 +1,6 @@
 {
   "name": "@plaios/events-local",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "In-memory application events and a private activity log for a PLAIOS runtime",
   "keywords": ["plaios", "capability", "events", "local"],
   "plaios": {

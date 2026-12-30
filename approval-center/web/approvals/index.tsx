@@ -19,13 +19,12 @@ const dateTime = new Intl.DateTimeFormat("it-IT", {
   hour: "2-digit",
   minute: "2-digit",
 });
-const nextStep = "In chat ripeti il comando con gli stessi parametri prima della scadenza. Una missione può riprendere da sola.";
 /** How often the time left on a request is brought up to date. */
 const REFRESH_MS = 30_000;
 const statuses = {
-  granted: "Approvata una volta",
+  granted: "Approvata",
   denied: "Rifiutata",
-  used: "Utilizzata",
+  used: "Partita",
   expired: "Scaduta",
 };
 
@@ -71,7 +70,7 @@ export default function ApprovalPage({ component, data }: MicrofrontendProps<App
       const result = await operation();
       setUpdate({ from: data, snapshot: result });
       setNotice(result.warning
-        ? "Decisione salvata. Avviso non consegnato. Controlla la cronologia."
+        ? "Salvato solo in parte. Controlla la cronologia e i permessi permanenti."
         : confirmation);
     } catch {
       setError("Esito non confermato. Aggiorna l’elenco e controlla la cronologia.");
@@ -84,7 +83,7 @@ export default function ApprovalPage({ component, data }: MicrofrontendProps<App
     <MicrofrontendFrame
       component={component}
       title="Approvazioni"
-      description={"Ogni approvazione vale una volta. " + nextStep}
+      description="Prima di cambiare qualcosa PLAIOS ti mostra che cosa vuole fare. Quando approvi parte subito, e la risposta arriva nella chat di prima."
       actions={snapshot?.configured && (
         <Button
           variant="ghost"
@@ -115,45 +114,92 @@ export default function ApprovalPage({ component, data }: MicrofrontendProps<App
               <>
                 <ol className="divide-y">
                   {pending.map((item) => (
-                    <li key={item.id} className="flex flex-wrap items-start justify-between gap-x-10 gap-y-4 py-6">
-                      <Request item={item} title={preview(item.description)}>
+                    <li key={item.id} className="space-y-4 py-6">
+                      <Request item={item} whole>
                         Scade {timeLeft(item.expiresAt - now)} (<Timestamp at={item.expiresAt} />)
                       </Request>
-                      <div
-                        className="flex flex-wrap gap-2"
-                        role="group"
-                        aria-label={`Valuta la richiesta ${item.id}, impronta ${item.fingerprintPrefix}`}
-                      >
+                      <div className="flex flex-wrap items-center gap-2" role="group" aria-label={`Decidi: ${titleOf(item)}`}>
                         <Button
                           disabled={busy || !actions}
                           onClick={() => actions && perform(
                             () => actions.grant(item.id),
-                            "Richiesta approvata. " + nextStep,
+                            "Approvata: PLAIOS parte adesso.",
                           )}
                         >
-                          Approva una volta
+                          Solo questa volta
                         </Button>
+                        {item.scopeLabel && (
+                          <Button
+                            variant="outline"
+                            disabled={busy || !actions}
+                            onClick={() => actions && perform(
+                              () => actions.always(item.id),
+                              "Approvata: PLAIOS parte adesso, e d’ora in poi non chiede più.",
+                            )}
+                          >
+                            Sempre
+                          </Button>
+                        )}
                         <Button
-                          variant="outline"
+                          variant="ghost"
                           disabled={busy || !actions}
                           onClick={() => actions && perform(
                             () => actions.deny(item.id),
-                            "Richiesta rifiutata. I tentativi identici restano bloccati fino alla scadenza.",
+                            "Rifiutata. La stessa richiesta resta bloccata fino alla scadenza.",
                           )}
                         >
                           Rifiuta
                         </Button>
                       </div>
+                      {item.scopeLabel && (
+                        <p className="max-w-[65ch] text-sm leading-6 text-muted-foreground">
+                          {item.scopeLabel === item.preview
+                            ? "«Sempre» vale solo per questo comando, scritto così."
+                            : <>«Sempre» vale per <Code>{item.scopeLabel}</Code>, finché il file non cambia.</>}
+                        </p>
+                      )}
                     </li>
                   ))}
                 </ol>
-                <p className="max-w-[65ch] text-sm leading-6 text-muted-foreground">
-                  Confronta ID e impronta con quelli in chat o nella missione: se cambiano i parametri, cambia
-                  l’impronta. Rifiuta le richieste che non riconosci.
-                </p>
+                {pending.some((item) => !item.preview) && (
+                  <p className="max-w-[65ch] text-sm leading-6 text-muted-foreground">
+                    Dove i parametri sono nascosti, confronta ID e impronta con quelli in chat o nella missione.
+                    Rifiuta le richieste che non riconosci.
+                  </p>
+                )}
               </>
             )}
           </section>
+          {snapshot.permissions.length > 0 && (
+            <section aria-labelledby="approval-permissions">
+              <CardTitle id="approval-permissions">Permessi permanenti</CardTitle>
+              <ul className="divide-y">
+                {snapshot.permissions.map((permission) => (
+                  <li key={permission.id} className="flex items-start justify-between gap-x-6 gap-y-2 py-4 max-sm:flex-col">
+                    <div className="min-w-0 flex-1 text-sm leading-6 text-muted-foreground">
+                      <Code>{permission.label}</Code>
+                      <p>
+                        {permission.lastUsedAt
+                          ? <>Usato l’ultima volta il <Timestamp at={permission.lastUsedAt} /></>
+                          : <>Dato il <Timestamp at={permission.createdAt} /></>}
+                      </p>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      disabled={busy || !actions}
+                      aria-label={`Revoca il permesso: ${permission.label}`}
+                      onClick={() => actions && perform(
+                        () => actions.revoke(permission.id),
+                        "Permesso revocato. La prossima volta PLAIOS chiede di nuovo.",
+                      )}
+                    >
+                      Revoca
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {history.length > 0 && (
             <section aria-labelledby="approval-history">
               <CardTitle id="approval-history">Cronologia</CardTitle>
@@ -164,7 +210,7 @@ export default function ApprovalPage({ component, data }: MicrofrontendProps<App
 
                   return (
                     <li key={item.id} className="flex items-start justify-between gap-x-6 py-4 max-sm:flex-col">
-                      <Request item={item} title={preview(item.description)}>
+                      <Request item={item}>
                         {status === "granted" && "Scade il "}
                         <Timestamp at={
                           status === "granted" || status === "expired"
@@ -180,7 +226,7 @@ export default function ApprovalPage({ component, data }: MicrofrontendProps<App
               </ol>
               {history.some((item) => item.status === "used") && (
                 <p className="text-sm leading-6 text-muted-foreground">
-                  “Utilizzata” indica che l’approvazione è già servita per un tentativo. Questo non conferma che l’azione sia riuscita.
+                  “Partita” indica che l’azione è iniziata. Com’è andata lo leggi nella chat.
                 </p>
               )}
             </section>
@@ -191,24 +237,38 @@ export default function ApprovalPage({ component, data }: MicrofrontendProps<App
   );
 }
 
-function Request({ item, title, children }: {
+/** The exact action when it is known. Otherwise its kind, with what is needed to recognize it. */
+function Request({ item, whole, children }: {
   item: ApprovalSnapshot["pending"][number];
-  title: string;
+  whole?: boolean;
   children: ReactNode;
 }) {
   return (
     <div className="min-w-0 flex-1 basis-72 text-sm leading-6 text-muted-foreground">
-      <h3 className="text-[15px] font-semibold text-foreground">{title}</h3>
-      <p>
-        <code className="font-mono text-[13px]">{item.capabilityId}</code>
-        {" · "}{children}
-      </p>
-      <p>
-        ID <code className="font-mono text-[13px] select-all">{item.id}</code>
-        {" · "}Impronta <code className="font-mono text-[13px] font-semibold text-foreground select-all">{item.fingerprintPrefix}</code>
-      </p>
+      <h3 className="text-[15px] font-semibold text-foreground">{titleOf(item)}</h3>
+      {item.preview && (
+        <Code className={cn("my-1 block", whole ? "max-h-96 overflow-y-auto" : "line-clamp-3")}>{item.preview}</Code>
+      )}
+      <p>{children}</p>
+      {!item.preview && (
+        <p>
+          <code className="font-mono text-[13px]">{item.capabilityId}</code>
+          {" · "}ID <code className="font-mono text-[13px] select-all">{item.id}</code>
+          {" · "}Impronta <code className="font-mono text-[13px] font-semibold text-foreground select-all">{item.fingerprintPrefix}</code>
+        </p>
+      )}
     </div>
   );
+}
+
+function titleOf({ preview: exact, description }: ApprovalSnapshot["pending"][number]) {
+  const title = preview(description);
+
+  return exact ? title.split(" · ", 1)[0]! : title;
+}
+
+function Code({ className, children }: { className?: string; children: ReactNode }) {
+  return <code className={cn("font-mono text-[13px] leading-6 whitespace-pre-wrap text-foreground", className)}>{children}</code>;
 }
 
 function Timestamp({ at }: { at: number }) {

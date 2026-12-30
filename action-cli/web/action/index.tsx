@@ -23,12 +23,12 @@ interface CliData {
 const MODES: Record<CliData["mode"], { title: string; text: string; dot: string }> = {
   full: {
     title: "Qualsiasi comando",
-    text: "PLAIOS può anche modificare il server. Se non ti serve, passa a allowlist o read-only nelle impostazioni.",
+    text: "Quelli che leggono soltanto partono da soli. Per gli altri PLAIOS ti mostra il comando e aspetta il tuo sì, se il plugin Approvazioni è attivo.",
     dot: "bg-warning",
   },
   "read-only": {
     title: "Solo lettura",
-    text: "PLAIOS può guardare file, pacchetti e processi in qualsiasi cartella, senza cambiare nulla.",
+    text: "PLAIOS può guardare file, pacchetti e processi in qualsiasi cartella, senza cambiare nulla. I file con chiavi e password restano chiusi.",
     dot: "bg-success",
   },
   allowlist: {

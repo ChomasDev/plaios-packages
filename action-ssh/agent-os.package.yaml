@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: action-ssh
 name: Computer remoti
-version: 0.2.3
+version: 0.2.4
 description: Pair and control Macs and Linux computers over SSH, including natural-language Jev commands
 interfaces:
   - id: ssh.control

@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: cronjob
 name: Automazioni
-version: 0.3.1
+version: 0.3.2
 description: Persistent scheduled prompts with a live input and an agent-manageable capability
 interfaces:
   - id: cronjob.input

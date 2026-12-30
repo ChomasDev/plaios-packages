@@ -1,7 +1,7 @@
 {
   "name": "@plaios/action-cli",
-  "version": "0.4.2",
-  "description": "Allowlisted, shell-free CLI inspection capability for PLAIOS",
+  "version": "0.5.0",
+  "description": "Runs commands on the PLAIOS server and tells the approval gate which ones only read",
   "keywords": ["plaios", "capability", "action", "cli", "inspection"],
   "private": false,
   "type": "module",

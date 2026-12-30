@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: creator-studio
 name: Creator Studio
-version: 0.1.2
+version: 0.1.3
 description: Track series from research and scripts to handoffs and user-reported results
 interfaces:
   - id: creator-studio.action

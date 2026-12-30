@@ -1,6 +1,6 @@
 {
   "name": "plaios",
-  "version": "0.9.9",
+  "version": "0.9.10",
   "description": "PLAIOS command line entrypoint",
   "keywords": ["plaios", "cli", "capabilities", "agents"],
   "private": false,

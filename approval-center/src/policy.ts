@@ -35,6 +35,9 @@ export function needsApproval(request: ApprovalRequest, additional: ReadonlySet<
 
   if (!protectedFamilies.has(id.split(".", 1)[0]!)) return false;
 
+  // The capability itself knows these exact arguments. The host asks it, never the model.
+  if (request.subject?.readOnly === true) return false;
+
   const action = actionOf(input);
 
   return !action || !reads.get(id)?.includes(action);
@@ -99,6 +102,20 @@ const italian: readonly (readonly [prefix: string, label: string])[] = [
 /** Says what kind of action waits, never its arguments. */
 export function italianLabel(capabilityId: string): string {
   return italian.find(([prefix]) => capabilityId.startsWith(prefix))?.[1] ?? capabilityId;
+}
+
+const MAX_PREVIEW = 20_000;
+
+/** The exact action, with characters that can hide or reorder text made visible. */
+export function readable(preview: string | undefined): string | undefined {
+  if (typeof preview !== "string" || !preview.trim()) return;
+
+  const text = preview.replace(/[^\P{C}\n\t]|[\u2028\u2029]/gu, (character) =>
+    `\\u{${character.codePointAt(0)!.toString(16)}}`);
+
+  return text.length <= MAX_PREVIEW
+    ? text
+    : `${text.slice(0, MAX_PREVIEW)}\n… altri ${text.length - MAX_PREVIEW} caratteri non mostrati`;
 }
 
 export function describeRequest({ manifest, input }: ApprovalRequest): string {

@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: lists
 name: Liste personali
-version: 0.2.1
+version: 0.2.2
 description: Personal shopping lists, to-dos and ideas saved across conversations
 interfaces:
   - id: lists.action

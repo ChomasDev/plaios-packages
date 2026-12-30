@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: action-t3code
 name: T3 Code
-version: 0.2.0
+version: 0.2.1
 description: Launch coding agents, manage projects and repos, open projects in T3 Code on a Mac over Tailscale, and keep a work diary from its chats
 interfaces:
   - id: t3code.control

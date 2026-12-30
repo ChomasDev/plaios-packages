@@ -8,7 +8,7 @@ Choose **Local events** in setup or add this entry under `components` in `plaios
 
 ```yaml
 - package: "@plaios/events-local"
-  version: 0.1.2
+  version: 0.1.3
   interface: events-local.events
   instanceId: events:main
   config: {}

@@ -17,7 +17,7 @@ Use the **Personal lists** tool in setup or install `@plaios/action-lists` from 
 
 ```yaml
 - package: "@plaios/action-lists"
-  version: 0.2.1
+  version: 0.2.2
   interface: lists.action
   instanceId: action:lists
   config:

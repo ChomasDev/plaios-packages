@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: sqlite
 name: Database
-version: 0.1.6
+version: 0.1.7
 description: Capability-scoped local SQLite database with a full management console
 interfaces:
   - id: sqlite.database

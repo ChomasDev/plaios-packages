@@ -159,7 +159,7 @@ test("only a non-guest owner can request or use a grant, without identity fallba
   for (const missingOwner of [undefined, "", "  ", "guest", "anonymous"]) {
     const disabled = new ApprovalCenter({ database, ownerId: missingOwner });
     assert.equal((await disabled.authorize(call)).status, "denied");
-    assert.deepEqual(await disabled.microfrontendData(), { configured: false, pending: [], history: [] });
+    assert.deepEqual(await disabled.microfrontendData(), { configured: false, pending: [], history: [], permissions: [] });
     assert.equal((await disabled.authorize(request("telegram.progress", {}))).status, "allowed");
   }
 
@@ -561,4 +561,101 @@ test("the owner answers from the home, and the item never shows the arguments", 
   assert.equal(await center.settleHomeItem(owner, item.id, "granted"), true);
   assert.deepEqual(await center.homeItems(owner), []);
   assert.equal((await center.authorize(request())).status, "allowed");
+});
+
+/** A call the capability describes, such as a command. */
+function described(argument, subject = {}) {
+  return {
+    ...request("cli.run-command", { command: "python3", args: ["/x/job.py", argument] }),
+    subject: { preview: `python3 /x/job.py ${argument}`, scope: { key: "job", label: "python3 /x/job.py con qualsiasi argomento" }, ...subject },
+  };
+}
+
+test("a call the capability vouches for as a read starts at once, unless its use must be approved", async (t) => {
+  const { center } = fixture(t, { protectedCapabilityIds: "ssh.control" });
+  const read = described("a", { readOnly: true });
+  assert.deepEqual(await center.authorize(read), { status: "allowed" });
+
+  await pending(center, described("a", { readOnly: "true" }));
+  await pending(center, { ...read, input: { ...read.input, args: ["b"] }, subject: undefined, readOnly: true });
+  await pending(center, { ...request("ssh.control", { action: "status" }), subject: { readOnly: true } });
+  await pending(center, { ...request("home-assistant.jev", { text: "x" }), subject: { readOnly: true } });
+  await pending(center, { ...read, manifest: { ...read.manifest, execution: { requiresApproval: true } } });
+});
+
+test("«Sempre» covers later calls in the same scope, and those already waiting, until it is revoked", async (t) => {
+  const databasePath = await databaseFile(t);
+  const { center, events } = fixture(t, {}, databasePath);
+  const monday = await pending(center, described("monday"));
+  const tuesday = await pending(center, described("tuesday"));
+  const other = await pending(center, described("x", { scope: { key: "other", label: "another job" } }));
+  const [item] = (await center.homeItems(owner)).filter(({ id }) => id === monday);
+
+  assert.equal(item.code, "python3 /x/job.py monday");
+  assert.equal(item.detail, "«Sempre» vale per python3 /x/job.py con qualsiasi argomento.");
+  assert.deepEqual(item.choices.map(({ label }) => label), ["Solo questa volta", "Sempre", "Rifiuta"]);
+
+  assert.equal(await center.settleHomeItem(owner, monday, "always"), true);
+  assert.deepEqual(events.map(({ type, data }) => [type, data.approvalId]), [["approval.granted", monday], ["approval.granted", tuesday]]);
+  assert.deepEqual((await center.homeItems(owner)).map(({ id }) => id), [other]);
+
+  // Also after a restart, from another connection.
+  const { center: restarted } = fixture(t, {}, databasePath);
+  for (const argument of ["monday", "tuesday", "wednesday", "wednesday"]) {
+    assert.deepEqual(await restarted.authorize(described(argument)), { status: "allowed" }, argument);
+  }
+
+  const { permissions, actions } = await restarted.microfrontendData();
+  assert.equal(permissions.length, 1);
+  assert.equal(permissions[0].label, "python3 /x/job.py con qualsiasi argomento");
+  assert.ok(permissions[0].lastUsedAt);
+
+  // The same words from elsewhere are not the same permission.
+  await pending(center, { ...described("wednesday"), manifest: { ...described("").manifest, id: "ssh.control" } });
+  await pending(center, described("wednesday", { scope: { key: "job", label: "" } }));
+  const bob = new ApprovalCenter({ ownerId: "bob", database: fixture(t, {}, databasePath).database });
+  await pending(bob, { ...described("wednesday"), context: { userId: "bob" } });
+  await assert.rejects((await bob.microfrontendData()).actions.revoke(permissions[0].id), { code: "PERMISSION_UNAVAILABLE" });
+
+  assert.deepEqual((await actions.revoke(permissions[0].id)).permissions, []);
+  await assert.rejects(actions.revoke(permissions[0].id), { code: "PERMISSION_UNAVAILABLE" });
+  await pending(restarted, described("thursday"));
+});
+
+test("a request without a scope cannot be allowed permanently, and a refused one stays refused", async (t) => {
+  const { center } = fixture(t);
+  const id = await pending(center);
+  const { actions } = await center.microfrontendData();
+  await assert.rejects(actions.always(id), unavailable);
+  assert.equal((await center.homeItems(owner)).length, 1, "it still waits for an answer");
+
+  await actions.deny(await pending(center, described("a")));
+  await actions.always(await pending(center, described("b")));
+  assert.equal((await center.authorize(described("a"))).status, "denied");
+  assert.equal((await center.authorize(described("c"))).status, "allowed");
+});
+
+test("the owner sees hidden characters, and a long command is decided only where it can be read", async (t) => {
+  const { center } = fixture(t);
+  await pending(center, described("a", { preview: "echo \u202egnp.exe\r\nrm x" }));
+  await pending(center, described("b", { preview: "x".repeat(5_000) }));
+  const [first, second] = (await center.homeItems(owner)).sort((a, b) => (a.code ? 0 : 1) - (b.code ? 0 : 1));
+
+  assert.equal(first.code, "echo \\u{202e}gnp.exe\\u{d}\nrm x");
+  assert.equal(second.code, undefined);
+  assert.deepEqual(second.choices.map(({ id }) => id), ["denied"]);
+  assert.equal((await center.microfrontendData()).pending.find(({ id }) => id === second.id).preview.length, 5_000);
+});
+
+test("commands are forgotten after a month, decisions are not", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_900_000_000_000 });
+  const { center } = fixture(t);
+  await pending(center, described("old"));
+  t.mock.timers.tick(31 * 24 * 60 * 60 * 1_000);
+  await pending(center, described("new"));
+  const { pending: [waiting], history: [past] } = await (await center.microfrontendData()).actions.refresh();
+
+  assert.equal(waiting.preview, "python3 /x/job.py new");
+  assert.equal(past.status, "expired");
+  assert.equal(past.preview, undefined);
 });

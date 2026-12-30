@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: action-cli
 name: Comandi sul server
-version: 0.4.2
+version: 0.5.0
 description: Runs commands on the server in full, read-only or allowlist mode, never forwarding secrets
 interfaces:
   - id: action-cli.action
@@ -14,7 +14,7 @@ interfaces:
     surfaces: [cli, local, filesystem]
     permissions: [cli.execute, filesystem.read]
     required: [env]
-    environmentKeys: [PATH, LANG, LC_ALL, LC_CTYPE, TERM, TZ]
+    environmentKeys: [PATH, LANG, LC_ALL, LC_CTYPE, TERM, TZ, HOME, USER, LOGNAME, SHELL, XDG_RUNTIME_DIR]
     config:
       - key: mode
         type: string
@@ -38,7 +38,7 @@ interfaces:
         description: Maximum stdout or stderr returned to the model
     capability:
       id: cli.run-command
-      version: 1.0.0
+      version: 1.1.0
       name: run_cli_command
       description: Runs a command on the PLAIOS server; what is accepted depends on the mode.
       permissions: [cli.execute, filesystem.read]

@@ -1,7 +1,7 @@
 schemaVersion: 1
 id: research-watch
 name: Research Watch
-version: 0.1.2
+version: 0.1.3
 description: Save relevant new sources from the installed web search capability
 interfaces:
   - id: research-watch.input

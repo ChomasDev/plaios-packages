@@ -1,6 +1,6 @@
 {
   "name": "@plaios/daily-briefing",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Prioritize private Main summaries on demand or on an opt-in daily schedule",
   "keywords": ["plaios", "capability", "input", "briefing", "summary", "schedule"],
   "plaios": {

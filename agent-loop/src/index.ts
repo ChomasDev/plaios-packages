@@ -22,7 +22,8 @@ export interface DefaultAgentLoopOptions {
   maxCapabilities?: number;
   maxSteps?: number;
   instructions?: string;
-  alwaysCapabilityIds?: readonly string[];
+  /** Offered for every request of the owner, whatever the orchestrator picks. Comma-separated in a configuration. */
+  alwaysCapabilityIds?: readonly string[] | string;
 }
 
 const defaultInstructions = [
@@ -65,7 +66,7 @@ export class DefaultAgentLoop implements AgentLoop {
     this.maxSteps = Math.max(1, options.maxSteps ?? 100);
     this.instructions = options.instructions ?? defaultInstructions;
     // `agent-os.docs` is built into the host: read_capability_docs explains any other capability.
-    this.alwaysCapabilityIds = options.alwaysCapabilityIds ?? ["memory.retrieval", "agent-os.docs"];
+    this.alwaysCapabilityIds = parseIds(options.alwaysCapabilityIds) ?? ["memory.retrieval", "agent-os.docs"];
   }
 
   async run(
@@ -242,6 +243,19 @@ function canRetry(capability: Capability, input: unknown, failure: CapabilityFai
   return typeof action === "string" && execution?.idempotentActions?.includes(action) === true;
 }
 
+/** The gate judged this exact call. The other calls of the same tool still go through it. */
+function isOnlyThisCall({ error: { code, details } }: CapabilityFailure): boolean {
+  return /^APPROVAL_/.test(code) && (details as { onlyThisCall?: unknown } | undefined)?.onlyThisCall === true;
+}
+
+function parseIds(value: readonly string[] | string | undefined): readonly string[] | undefined {
+  if (typeof value !== "string") return value;
+
+  const ids = value.split(",").map((id) => id.trim()).filter(Boolean);
+
+  return ids.length ? ids : undefined;
+}
+
 function capabilityMetadata(message: InputMessage, direct: boolean): Record<string, unknown> {
   const metadata: Record<string, unknown> = {
     inputMessageId: message.id,
@@ -296,7 +310,7 @@ function capabilityDefinition(
           metadata: capabilityMetadata(message, Boolean(options.bypassModel && !message.guest)),
         });
 
-        if (!result.success && !canRetry(capability, input, result)) {
+        if (!result.success && !canRetry(capability, input, result) && !isOnlyThisCall(result)) {
           blocked = { success: false, error: { ...result.error, retryable: false } };
         }
 
